@@ -1,0 +1,321 @@
+package com.procam.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cameraswitch
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.procam.R
+import com.procam.camera.CaptureMode
+import com.procam.camera.Format
+import com.procam.camera.LensOption
+import com.procam.ui.ExposureClock
+import com.procam.ui.Thumbnail
+import com.procam.ui.theme.Haptic
+import com.procam.ui.theme.LocalHaptics
+import com.procam.ui.theme.LocalMotion
+import com.procam.ui.theme.ProColors
+import com.procam.ui.theme.ProShapes
+import com.procam.ui.theme.ProType
+import android.os.SystemClock
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * Shutter: a white ring and disc. Press squishes the disc (fastSpatial). While a timer counts down
+ * the disc morphs into a red rounded square (tap again to cancel); during a long exposure an amber
+ * arc fills the ring on the exposure's own clock (linear on purpose: it encodes time).
+ */
+@Composable
+fun ShutterButton(
+    capturing: Boolean,
+    countingDown: Boolean,
+    exposure: ExposureClock?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val discScale by animateFloatAsState(
+        when {
+            pressed -> 0.86f
+            capturing -> 0.9f
+            else -> 1f
+        },
+        motion.fastSpatial(), label = "disc",
+    )
+    // Morph 0 = disc, 1 = stop square.
+    val morph by animateFloatAsState(if (countingDown) 1f else 0f, motion.defaultSpatial(), label = "morph")
+    val discColor by animateColorAsState(if (countingDown) ProColors.Signal else ProColors.Label, motion.defaultEffects(), label = "discColor")
+    var progress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(exposure) {
+        progress = 0f
+        val clock = exposure ?: return@LaunchedEffect
+        while (progress < 1f) {
+            withFrameMillis { }
+            progress = ((SystemClock.uptimeMillis() - clock.startedAt).toFloat() / clock.durationMs).coerceIn(0f, 1f)
+        }
+    }
+    val description = if (countingDown) stringResource(R.string.cd_cancel_timer) else stringResource(R.string.cd_shutter)
+    Canvas(
+        modifier
+            .size(80.dp)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                haptics.perform(Haptic.SHUTTER)
+                onClick()
+            }
+            .semantics { contentDescription = description },
+    ) {
+        val ring = 4.dp.toPx()
+        val r = size.minDimension / 2f
+        drawCircle(ProColors.Label, radius = r - ring / 2f, style = Stroke(ring))
+        if (exposure != null) {
+            drawArc(
+                color = ProColors.Safelight,
+                startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
+                topLeft = Offset(ring / 2f, ring / 2f), size = Size(size.width - ring, size.height - ring),
+                style = Stroke(ring),
+            )
+        }
+        // Disc -> rounded square: size shrinks from 64 to 30 dp, corner from round to 8 dp.
+        val discSize = (64.dp.toPx() + (30.dp.toPx() - 64.dp.toPx()) * morph) * discScale
+        val corner = discSize / 2f + (8.dp.toPx() - discSize / 2f) * morph
+        drawRoundRect(
+            color = discColor,
+            topLeft = Offset((size.width - discSize) / 2f, (size.height - discSize) / 2f),
+            size = Size(discSize, discSize),
+            cornerRadius = CornerRadius(corner, corner),
+        )
+    }
+}
+
+/** Last capture. A new photo pops in from 0.8 (fastSpatial); tapping opens it in the gallery. */
+@Composable
+fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val description = stringResource(R.string.cd_last_photo)
+    Box(
+        modifier
+            .size(52.dp)
+            .clip(ProShapes.Thumbnail)
+            .background(ProColors.Fill)
+            .border(1.dp, ProColors.Separator, ProShapes.Thumbnail)
+            .clickable(enabled = thumbnail != null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+    ) {
+        AnimatedContent(
+            targetState = thumbnail,
+            contentKey = { it?.id },
+            transitionSpec = {
+                (fadeIn(motion.fastEffects()) + scaleIn(motion.fastSpatial(), initialScale = 0.8f)) togetherWith
+                    motion.fadeOutEffect()
+            },
+            label = "thumb",
+        ) { t ->
+            if (t != null) {
+                val bitmap = remember(t.id) { t.bitmap.asImageBitmap() }
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    // Counter the icon rotation so the picture stays as it was framed.
+                    modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = t.orientation.toFloat() },
+                )
+            }
+        }
+    }
+}
+
+/** Front/back switch. The glyph turns half a revolution per press (defaultSpatial). */
+@Composable
+fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    var turns by remember { mutableIntStateOf(0) }
+    val rotation by animateFloatAsState(turns * 180f, motion.defaultSpatial(), label = "flip")
+    Box(
+        modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(ProColors.Fill)
+            .clickable(role = Role.Button) {
+                turns++
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Outlined.Cameraswitch,
+            contentDescription = stringResource(R.string.cd_flip),
+            tint = ProColors.Label,
+            modifier = Modifier.size(26.dp).graphicsLayer { rotationY = rotation },
+        )
+    }
+}
+
+/** PHOTO / PRO. A capsule slides under the selected word (fastSpatial). */
+@Composable
+fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
+    val bounds = remember { mutableStateMapOf<CaptureMode, Pair<Float, Float>>() }
+    val target = bounds[mode]
+    val x = remember { Animatable(0f) }
+    val w = remember { Animatable(0f) }
+    LaunchedEffect(target) {
+        val (tx, tw) = target ?: return@LaunchedEffect
+        if (w.value == 0f) {
+            x.snapTo(tx)
+            w.snapTo(tw)
+        } else {
+            coroutineScope {
+                launch { x.animateTo(tx, motion.fastSpatial()) }
+                launch { w.animateTo(tw, motion.fastSpatial()) }
+            }
+        }
+    }
+    Box(
+        modifier
+            .height(36.dp)
+            // The capsule is read in the draw phase: no recomposition per animation frame.
+            .drawBehind {
+                if (w.value > 0f) {
+                    drawRoundRect(
+                        ProColors.Fill,
+                        topLeft = Offset(x.value, 0f),
+                        size = Size(w.value, size.height),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                    )
+                }
+            },
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            CaptureMode.entries.forEach { m ->
+                val selected = m == mode
+                val color by animateColorAsState(if (selected) ProColors.Safelight else ProColors.Label2, motion.defaultEffects(), label = "modeColor")
+                Box(
+                    Modifier
+                        .height(36.dp)
+                        .onPlaced { c -> bounds[m] = c.positionInParent().x to c.size.width.toFloat() }
+                        .clip(ProShapes.Pill)
+                        .clickable(role = Role.Tab) {
+                            if (!selected) {
+                                haptics.perform(Haptic.SEGMENT_TICK)
+                                onMode(m)
+                            }
+                        }
+                        .semantics { this.selected = selected }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(if (m == CaptureMode.PHOTO) R.string.mode_photo else R.string.mode_pro),
+                        style = ProType.Mode,
+                        color = color,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Lens buttons on a dimmed capsule. The selected one grows and shows the live magnification
+ * ("2.4x"); the others show their nominal value.
+ */
+@Composable
+fun LensPills(
+    lenses: List<LensOption>,
+    magnification: Float,
+    onSelect: (LensOption) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (lenses.size < 2) return
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
+    val selected = lenses.lastOrNull { it.magnification <= magnification * 1.02f } ?: lenses.first()
+    Row(
+        modifier
+            .clip(ProShapes.Pill)
+            .background(ProColors.Scrim)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        lenses.forEach { lens ->
+            val isSel = lens == selected
+            val size by animateDpAsState(if (isSel) 40.dp else 32.dp, motion.fastSpatial(), label = "lensSize")
+            val fill by animateColorAsState(if (isSel) ProColors.Fill else ProColors.Black.copy(alpha = 0f), motion.defaultEffects(), label = "lensFill")
+            val text = if (isSel) Format.zoom(magnification) + "\u00D7" else Format.zoom(lens.magnification)
+            val description = stringResource(R.string.cd_lens, Format.zoom(lens.magnification))
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clickable(role = Role.Button) {
+                        haptics.perform(Haptic.SEGMENT_TICK)
+                        onSelect(lens)
+                    }
+                    .semantics {
+                        contentDescription = description
+                        this.selected = isSel
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(size).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+                    Text(text, style = ProType.Caption, color = if (isSel) ProColors.Safelight else ProColors.Label)
+                }
+            }
+        }
+    }
+}

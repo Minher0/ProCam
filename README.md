@@ -1,1 +1,62 @@
 # ProCam
+
+Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise au point, correction d'exposition) et capture **JPEG**, **RAW (DNG)** ou **RAW + JPEG**.
+
+| Photo | Pro · ISO | Pro · manuel complet | Format |
+|---|---|---|---|
+| ![](app/screenshots/01_photo.png) | ![](app/screenshots/02_pro_iso_dial.png) | ![](app/screenshots/03_pro_manual_shutter.png) | ![](app/screenshots/05_format_menu.png) |
+
+*Captures générées par `ScreenshotTest` (Robolectric) ; le paysage remplace le flux caméra.*
+
+## Fonctions
+
+- **Formats** : JPEG, RAW (DNG via `DngCreator`, avec la carte de vignettage quand le capteur la fournit) ou les deux, du même déclenchement et avec le même nom de base. Si l'objectif ne fournit pas de RAW, l'app le dit et enregistre en JPEG.
+- **Mode Pro** :
+  - ISO et vitesse (1/8000 s à 30 s, par 1/3 IL), chacun en manuel ou en auto ;
+  - **priorité ISO / priorité vitesse** : quand une seule valeur est manuelle, l'autre est calculée par un posemètre logiciel pondéré au centre, ce que Camera2 ne propose pas nativement ;
+  - en manuel complet, la puce EV devient un **posemètre** (écart en IL par rapport au gris moyen) ;
+  - balance des blancs en **Kelvin** (2000 à 10000 K), calculée à partir des matrices de couleur du capteur (modèle DNG), avec des préréglages sur les appareils qui ne permettent pas le réglage manuel ;
+  - mise au point manuelle en mètres (∞ à la distance minimale) ;
+  - correction d'exposition par 1/3 IL.
+- **Viseur** : grille des tiers, niveau d'horizon, histogramme RVB avec signal d'écrêtage, mise au point au toucher, **verrou AE/AF** en appui long, correction d'exposition en glissant verticalement (mode Photo), pincement pour zoomer, balayage pour changer de mode.
+- **Objectifs** : boutons 0.5× / 1× / 2× / 3×… déduits des focales réelles (caméras logiques multi-capteurs ou caméras séparées), caméra avant/arrière.
+- Flash (auto / activé / torche), retardateur 3 s / 10 s (annulable), **boutons de volume = déclencheur**, stabilisation optique activée si disponible.
+- Poses longues : l'aperçu reste fluide (exposition plafonnée à 1/15 s, gain compensé) ; un arc ambre autour du déclencheur suit la pose.
+- Enregistrement dans `DCIM/ProCam` via MediaStore : pas de permission de stockage.
+- Interface en anglais et en français.
+
+## Design
+
+Basé sur deux skills :
+
+- **Apple design (HIG)** : une seule couleur d'accent, un ambre « safelight » (#FFB340, contraste 11.8:1 sur noir), réservée aux valeurs manuelles et aux états actifs ; tout le reste est monochrome pour que la photo reste l'élément le plus coloré de l'écran. Les commandes sont posées sur le noir hors de l'image ; là où elles la recouvrent, un voile à 35 % (la valeur d'Apple pour les commandes sur un média) et pas de faux verre dépoli (l'adaptation Android du guide le déconseille). Échelle typographique avec un minimum à 11 sp et des chiffres tabulaires, cibles d'au moins 48 dp, libellés TalkBack sur chaque commande, menus et feuilles de réglages en liste groupée.
+- **Motionist** : ressorts nommés (famille *spatial* pour les positions, échelles et rotations ; famille *effects*, critiquement amortie, pour l'opacité et les couleurs) dans `ui/theme/Motion.kt`. Toutes les animations passent en instantané quand « Supprimer les animations » est activé, sauf le retour visuel de déclenchement.
+  - **Élément signature, le cadran gradué** : suit le doigt 1:1, décide au relâcher par la vitesse puis par la position, se cale sur un cran en gardant la vitesse du geste, donne un cran haptique par graduation. En auto, il suit la valeur de la caméra ; le saisir reprend la main exactement sur la valeur affichée.
+  - Icônes qui pivotent avec le téléphone (par le chemin le plus court), dernière image gelée et floutée pendant un changement de caméra, déclencheur qui se transforme en carré rouge pendant le retardateur, collimateur qui apparaît depuis 1.25×, menus qui grandissent depuis leur déclencheur, haptique sémantique désactivable.
+
+## Compiler
+
+Prérequis : JDK 17+ et le SDK Android (API 36).
+
+```bash
+./gradlew assembleRelease          # app/build/outputs/apk/release/app-release.apk
+./gradlew testDebugUnitTest        # tests unitaires + captures dans app/screenshots/
+```
+
+L'APK release est signé avec la clé de debug pour s'installer directement. Configurez votre propre `signingConfig` avant de publier.
+
+## Architecture
+
+```
+camera/   CameraEngine (Camera2, un seul thread), LensCatalog, ColorTemperature (Kelvin → gains),
+          FrameAnalyzer (histogramme + posemètre), MediaSaver (JPEG / DNG), Geometry, CameraModels
+ui/       CameraViewModel (état, priorités, capture), CameraScreen (contenu sans état),
+          components/ (ValueDial, ProControls, TopBar, BottomControls, Viewfinder, Overlays, …),
+          theme/ (couleurs, typo, ressorts, haptique)
+```
+
+## Limites connues
+
+- Interface conçue pour le portrait (les icônes pivotent, pas la mise en page). Sur tablette et pliable sous Android 16, le portrait est conservé par une option de compatibilité temporaire ; une mise en page paysage reste à faire.
+- En zoom numérique sur une caméra logique, le DNG contient tout le champ du capteur actif (le recadrage n'est appliqué qu'au JPEG).
+- La qualité du RAW, les plages ISO et vitesse et la disponibilité de la balance des blancs en Kelvin dépendent de ce que le fabricant expose dans Camera2.

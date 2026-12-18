@@ -1,0 +1,160 @@
+package com.procam.camera
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class FormatTest {
+    @Test fun shutterUsesNominalLabels() {
+        assertEquals("1/125", Format.shutter(8_000_000L))       // 1/125 s
+        assertEquals("1/60", Format.shutter(16_666_667L))
+        assertEquals("1/8000", Format.shutter(125_000L))
+        assertEquals("1/90", Format.shutter(11_111_111L))       // between stops: real value
+    }
+
+    @Test fun longShutterInSeconds() {
+        assertEquals("1\u2033", Format.shutter(1_000_000_000L))
+        assertEquals("2.5\u2033", Format.shutter(2_500_000_000L))
+        assertEquals("30\u2033", Format.shutter(30_000_000_000L))
+    }
+
+    @Test fun evSignsAndZero() {
+        assertEquals("0.0", Format.evValue(0.01f))
+        assertEquals("+0.7", Format.evValue(2f / 3f))
+        assertEquals("\u22121.3", Format.evValue(-4f / 3f))
+    }
+
+    @Test fun focusDistances() {
+        assertEquals("\u221E", Format.focus(0f, true, 10f))
+        assertEquals("2 m", Format.focus(0.5f, true, 10f))
+        assertEquals("1.5 m", Format.focus(1f / 1.5f, true, 10f))
+        assertEquals("10 cm", Format.focus(10f, true, 10f))
+        assertEquals("50%", Format.focus(5f, false, 10f))
+    }
+
+    @Test fun zoomLabels() {
+        assertEquals("1", Format.zoom(1f))
+        assertEquals("0.6", Format.zoom(0.6f))
+        assertEquals("2.4", Format.zoom(2.43f))
+    }
+}
+
+class StopsTest {
+    @Test fun focusStopsStartAtInfinityAndEndAtClosest() {
+        val stops = Stops.focus(10f, calibrated = true)
+        assertEquals(0f, stops.first())
+        assertEquals(10f, stops.last())
+        assertTrue(stops.zipWithNext().all { (a, b) -> b > a })
+    }
+
+    @Test fun uncalibratedFocusIsEven() {
+        val stops = Stops.focus(4f, calibrated = false)
+        assertEquals(41, stops.size)
+        assertEquals(0.1f, stops[1], 1e-4f)
+    }
+
+    @Test fun fixedFocusHasSingleStop() {
+        assertEquals(listOf(0f), Stops.focus(0f, true))
+    }
+
+    @Test fun whiteBalanceStops() {
+        val manual = Stops.whiteBalance(true)
+        assertEquals(2000, manual.first())
+        assertEquals(10000, manual.last())
+        assertEquals(81, manual.size)
+        assertEquals(Stops.WB_PRESETS, Stops.whiteBalance(false))
+    }
+
+    @Test fun nearestIsoIsLogarithmic() {
+        val stops = listOf(100, 200, 400, 800)
+        assertEquals(1, Stops.nearestIso(stops, 260))   // closer to 200 in stops than 400
+        assertEquals(2, Stops.nearestIso(stops, 300))
+    }
+}
+
+class GeometryTest {
+    @Test fun orientationSnapsWithHysteresis() {
+        assertEquals(0, Geometry.snapOrientation(40, 0))     // not far enough past 45
+        assertEquals(90, Geometry.snapOrientation(70, 0))
+        assertEquals(0, Geometry.snapOrientation(350, 0))
+        assertEquals(270, Geometry.snapOrientation(290, 0))
+        assertEquals(90, Geometry.snapOrientation(-1, 90))   // flat: keep previous
+    }
+
+    @Test fun jpegOrientationFollowsCamera2Formula() {
+        assertEquals(90, Geometry.jpegOrientation(90, 0, front = false))
+        assertEquals(180, Geometry.jpegOrientation(90, 90, front = false))
+        assertEquals(270, Geometry.jpegOrientation(270, 0, front = true))
+        assertEquals(180, Geometry.jpegOrientation(270, 90, front = true))
+    }
+
+    @Test fun viewCentreMapsToSensorCentre() {
+        for (o in listOf(0, 90, 180, 270)) {
+            val (x, y) = Geometry.viewToSensor(0.5f, 0.5f, o, front = false)
+            assertEquals(0.5f, x, 1e-6f)
+            assertEquals(0.5f, y, 1e-6f)
+        }
+    }
+
+    @Test fun backCameraTopLeftOfScreenIsSensorBottomLeft() {
+        // Sensor mounted at 90: the top of the portrait screen is the sensor's left edge.
+        val (x, y) = Geometry.viewToSensor(0f, 0f, 90, front = false)
+        assertEquals(0f, x, 1e-6f)
+        assertEquals(1f, y, 1e-6f)
+    }
+}
+
+class ColorTemperatureTest {
+    @Test fun d65WhitePointIsCloseToStandard() {
+        val xyz = ColorTemperatureModel.whitePointXyz(6504.0)
+        val sum = xyz.sum()
+        // Planckian 6504 K sits slightly off D65 (0.3127, 0.3290); allow a small margin.
+        assertEquals(0.313, xyz[0] / sum, 0.005)
+        assertEquals(0.323, xyz[1] / sum, 0.01)
+    }
+
+    @Test fun warmLightNeedsMoreBlueGain() {
+        val warm = ColorTemperatureModel.blackBodyNeutral(2850.0)
+        val cool = ColorTemperatureModel.blackBodyNeutral(7500.0)
+        // Neutral under warm light is red-heavy, so the blue gain (G / B) is larger.
+        assertTrue(warm[1] / warm[2] > cool[1] / cool[2])
+        assertTrue(warm[0] / warm[2] > cool[0] / cool[2])
+    }
+
+    @Test fun calibratedModelInterpolatesBetweenIlluminants() {
+        val identity = Array(3) { r -> DoubleArray(3) { c -> if (r == c) 1.0 else 0.0 } }
+        val model = ColorTemperatureModel(identity, identity, null, null, 2856.0, 6504.0)
+        val n = model.cameraNeutral(5000.0)
+        val xyz = ColorTemperatureModel.whitePointXyz(5000.0)
+        for (i in 0..2) assertEquals(xyz[i], n[i], 1e-9)
+    }
+
+    @Test fun illuminantCodes() {
+        assertEquals(2856.0, ColorTemperatureModel.illuminantKelvin(17), 0.0)
+        assertEquals(6504.0, ColorTemperatureModel.illuminantKelvin(21), 0.0)
+    }
+}
+
+class FrameAnalyzerTest {
+    private fun grey(v: Int, n: Int) = IntArray(n) { (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+
+    @Test fun middleGreyMetersNearZero() {
+        // sRGB 118 is ~18% linear reflectance.
+        val stats = FrameAnalyzer.analyze(grey(118, 64 * 48), 64, 48)
+        assertTrue("ev=${stats.evOffset}", abs(stats.evOffset) < 0.1f)
+        assertEquals(0f, stats.highlightClip, 0f)
+    }
+
+    @Test fun whiteFrameIsClippedAndBright() {
+        val stats = FrameAnalyzer.analyze(grey(255, 64 * 48), 64, 48)
+        assertTrue(stats.evOffset > 2.3f)
+        assertEquals(1f, stats.highlightClip, 1e-6f)
+    }
+
+    @Test fun oneStopDarkerReadsMinusOne() {
+        // Half of 18% linear = 9% -> sRGB ~ 85.
+        val stats = FrameAnalyzer.analyze(grey(85, 32 * 32), 32, 32)
+        assertEquals(-1f, stats.evOffset, 0.1f)
+    }
+}

@@ -1,0 +1,338 @@
+package com.procam.ui.components
+
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraMetadata
+import android.view.TextureView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.createBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.procam.R
+import com.procam.camera.CaptureMode
+import com.procam.camera.FrameAnalyzer
+import com.procam.camera.FrameStats
+import com.procam.camera.LiveReadout
+import com.procam.camera.NormalizedPoint
+import com.procam.camera.Stops
+import com.procam.ui.CameraUiState
+import com.procam.ui.CameraViewModel
+import com.procam.ui.theme.Haptic
+import com.procam.ui.theme.LocalHaptics
+import com.procam.ui.theme.LocalMotion
+import com.procam.ui.theme.Motion
+import com.procam.ui.theme.ProColors
+import com.procam.ui.theme.ProShapes
+import com.procam.ui.theme.ProType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class Gesture { NONE, LONG, PINCH, SWIPE, EV }
+
+@Composable
+fun Viewfinder(
+    vm: CameraViewModel,
+    state: CameraUiState,
+    readout: LiveReadout,
+    stats: FrameStats?,
+    modifier: Modifier = Modifier,
+) {
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var texture by remember { mutableStateOf<TextureView?>(null) }
+    val current by rememberUpdatedState(state)
+
+    // Small preview copies: thumbnails at capture time.
+    DisposableEffect(texture) {
+        val tv = texture
+        vm.frameSource = tv?.let { { if (it.isAvailable) it.getBitmap(240, 320) else null } }
+        onDispose { vm.frameSource = null }
+    }
+
+    // Light meter + histogram: ~7 analyses per second on a 72x96 copy, only while resumed.
+    LaunchedEffect(texture) {
+        val tv = texture ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val w = 72
+            val h = 96
+            val bmp = createBitmap(w, h)
+            val px = IntArray(w * h)
+            while (isActive) {
+                delay(140)
+                if (!tv.isAvailable || current.switching) continue
+                tv.getBitmap(bmp)
+                bmp.getPixels(px, 0, w, 0, 0, w, h)
+                val result = withContext(Dispatchers.Default) { FrameAnalyzer.analyze(px, w, h) }
+                vm.onFrameStats(result)
+            }
+        }
+    }
+
+    // Continuity: while the camera reconfigures, hold the last frame, blurred, then dissolve it.
+    var frozen by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(state.switching) {
+        if (state.switching) {
+            texture?.takeIf { it.isAvailable }?.getBitmap(180, 240)?.let { frozen = it.asImageBitmap() }
+        }
+    }
+
+    // Capture blink: functional feedback, so it runs even with animations off.
+    val blink = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        vm.shutterEvents.collect {
+            blink.snapTo(0.85f)
+            blink.animateTo(0f, Motion.captureBlink)
+        }
+    }
+
+    val viewfinderDescription = stringResource(R.string.cd_viewfinder)
+    Box(
+        modifier
+            .clipToBounds()
+            .background(ProColors.Black)
+            .semantics { contentDescription = viewfinderDescription }
+            .pointerInput(Unit) {
+                val tracker = VelocityTracker()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    tracker.resetTracking()
+                    tracker.addPointerInputChange(down)
+                    var gesture = Gesture.NONE
+                    var pan = Offset.Zero
+                    var pinchStart = current.zoom
+                    var pinchFactor = 1f
+                    val evStops = current.info?.let { Stops.ev(it.evRange, it.evStep) }.orEmpty()
+                    val evStart = Stops.nearestInt(evStops.ifEmpty { listOf(0) }, current.photoEv)
+                    var evIndex = evStart
+                    val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                    while (true) {
+                        val wait = if (gesture == Gesture.NONE) longPressAt - currentEvent.changes.first().uptimeMillis else Long.MAX_VALUE
+                        val event = if (gesture == Gesture.NONE) withTimeoutOrNull(wait.coerceAtLeast(1)) { awaitPointerEvent() } else awaitPointerEvent()
+                        if (event == null) {
+                            gesture = Gesture.LONG
+                            haptics.perform(Haptic.LONG_PRESS)
+                            vm.onLockFocus(normalize(down.position, size.width, size.height))
+                            continue
+                        }
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
+                            when (gesture) {
+                                // A child (the lock badge) may have handled this tap already.
+                                Gesture.NONE -> if (event.changes.none { it.isConsumed }) {
+                                    vm.onTapFocus(normalize(down.position, size.width, size.height))
+                                }
+                                Gesture.SWIPE -> {
+                                    val vx = tracker.calculateVelocity().x
+                                    if (abs(pan.x) > 56.dp.toPx() || abs(vx) > 500f) {
+                                        val next = if (pan.x < 0) CaptureMode.PRO else CaptureMode.PHOTO
+                                        if (next != current.mode) {
+                                            haptics.perform(Haptic.SEGMENT_TICK)
+                                            vm.setMode(next)
+                                        }
+                                    }
+                                }
+                                else -> Unit
+                            }
+                            break
+                        }
+                        event.changes.forEach { tracker.addPointerInputChange(it) }
+                        if (pressed.size >= 2 && gesture != Gesture.LONG) {
+                            if (gesture != Gesture.PINCH) {
+                                gesture = Gesture.PINCH
+                                pinchStart = current.zoom
+                                pinchFactor = 1f
+                            }
+                            pinchFactor *= event.calculateZoom()
+                            vm.setZoom(pinchStart * pinchFactor)
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+                        pan += event.calculatePan()
+                        if (gesture == Gesture.NONE && pan.getDistance() > viewConfiguration.touchSlop) {
+                            gesture = when {
+                                abs(pan.x) > abs(pan.y) -> Gesture.SWIPE
+                                current.mode == CaptureMode.PHOTO && current.focusPoint != null && evStops.isNotEmpty() -> Gesture.EV
+                                else -> Gesture.SWIPE
+                            }
+                        }
+                        if (gesture == Gesture.EV) {
+                            val next = (evStart + (-pan.y / 16.dp.toPx()).roundToInt()).coerceIn(0, evStops.lastIndex)
+                            if (next != evIndex) {
+                                evIndex = next
+                                haptics.perform(Haptic.SEGMENT_TICK)
+                                vm.setPhotoEv(evStops[next])
+                            }
+                        }
+                        if (gesture != Gesture.NONE) event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = vm.onSurfaceAvailable(st)
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            vm.onSurfaceDestroyed()
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                    texture = this
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        AnimatedVisibility(
+            visible = state.switching && frozen != null,
+            enter = EnterTransition.None,
+            exit = fadeOut(motion.slowEffects()),
+        ) {
+            frozen?.let {
+                Image(
+                    it, contentDescription = null, contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize().blur(24.dp).graphicsLayer { alpha = 0.9f },
+                )
+            }
+        }
+
+        if (state.settings.grid) GridOverlay()
+        if (state.settings.level) LevelOverlay()
+
+        state.focusPoint?.let { p ->
+            val evFraction = if (state.mode == CaptureMode.PHOTO) {
+                val info = state.info
+                if (info != null && info.evRange.upper > 0) state.photoEv.toFloat() / info.evRange.upper else null
+            } else null
+            FocusReticle(
+                x = p.x, y = p.y,
+                eventId = state.focusEventId,
+                focused = readout.afState == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED,
+                locked = state.aeAfLocked,
+                evFraction = evFraction,
+            )
+        }
+
+        // Top of the viewfinder: histogram (Pro), AE/AF lock badge, transient messages.
+        Column(
+            Modifier.fillMaxSize().padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AnimatedVisibility(state.aeAfLocked, enter = motion.popupIn(androidx.compose.ui.graphics.TransformOrigin.Center), exit = motion.fadeOutEffect()) {
+                Box(
+                    Modifier
+                        .background(ProColors.Safelight, ProShapes.Pill)
+                        .clickable { vm.clearFocusLock() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(stringResource(R.string.ae_af_lock), style = ProType.Caption, color = ProColors.Black)
+                }
+            }
+            AnimatedContent(
+                targetState = state.message,
+                contentKey = { it?.id },
+                transitionSpec = {
+                    (fadeIn(motion.defaultEffects()) + slideInVertically(motion.defaultSpatial()) { -it / 2 }) togetherWith
+                        fadeOut(motion.fastEffects())
+                },
+                label = "message",
+            ) { msg ->
+                if (msg != null) {
+                    Text(
+                        stringResource(msg.text),
+                        style = ProType.Footnote,
+                        color = ProColors.Label,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .background(ProColors.Scrim, ProShapes.Pill)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = state.mode == CaptureMode.PRO && state.settings.histogram,
+            enter = motion.fadeInEffect(),
+            exit = motion.fadeOutEffect(),
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+        ) {
+            Histogram(stats)
+        }
+
+        AnimatedContent(
+            targetState = state.countdown,
+            transitionSpec = {
+                (fadeIn(motion.fastEffects()) + scaleIn(motion.fastSpatial(), initialScale = 1.3f)) togetherWith
+                    fadeOut(motion.fastEffects())
+            },
+            modifier = Modifier.align(Alignment.Center),
+            label = "countdown",
+        ) { n ->
+            if (n != null) Text(n.toString(), style = ProType.Countdown, color = ProColors.Label)
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = blink.value }
+                .background(ProColors.Black),
+        )
+    }
+}
+
+private fun normalize(p: Offset, w: Int, h: Int) =
+    NormalizedPoint((p.x / w).coerceIn(0f, 1f), (p.y / h).coerceIn(0f, 1f))

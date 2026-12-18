@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aperture mark: a safelight-amber ring with a hexagonal opening. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFB340"
+        android:pathData="M54,28a26,26 0,1 1,0 52a26,26 0,1 1,0 -52z M68,54 L61,66.12 L47,66.12 L40,54 L47,41.88 L61,41.88 Z" />
+    <path android:fillColor="#000000"
+        android:pathData="M68,54 L61,66.12 L47,66.12 L40,54 L47,41.88 L61,41.88 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#000000" android:strokeWidth="1.6"
+        android:pathData="M61,41.88 L54,54 M68,54 L54,54 M61,66.12 L54,54 M47,66.12 L54,54 M40,54 L54,54 M47,41.88 L54,54" />
+</vector>
