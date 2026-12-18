@@ -3,6 +3,7 @@ package com.procam.camera
 import android.graphics.Rect
 import android.util.Range
 import android.util.Size
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.log2
 import kotlin.math.pow
@@ -18,7 +19,80 @@ enum class CaptureFormat(val jpeg: Boolean, val raw: Boolean) {
 
 enum class FlashMode { OFF, AUTO, ON, TORCH }
 
-enum class CaptureMode { PHOTO, PRO }
+/** The four shooting modes, in the order of the mode switch. */
+enum class CaptureMode(val pro: Boolean, val video: Boolean) {
+    PHOTO(pro = false, video = false),
+    PRO(pro = true, video = false),
+    VIDEO(pro = false, video = true),
+    PRO_VIDEO(pro = true, video = true),
+}
+
+enum class VideoResolution(val width: Int, val height: Int, val label: String) {
+    HD(1280, 720, "720p"),
+    FHD(1920, 1080, "1080p"),
+    UHD(3840, 2160, "4K"),
+}
+
+enum class VideoCodec(val mime: String, val label: String) {
+    H264("video/avc", "H.264"),
+    HEVC("video/hevc", "H.265"),
+}
+
+/** What a video recording writes: size, constant frame rate and codec. */
+data class VideoSpec(
+    val resolution: VideoResolution = VideoResolution.FHD,
+    val fps: Int = 30,
+    val codec: VideoCodec = VideoCodec.HEVC,
+) {
+    /** Bit rate: about what phone cameras use, H.265 a third lighter for the same quality. */
+    val bitRate: Int
+        get() {
+            val at30 = when (resolution) {
+                VideoResolution.HD -> 10_000_000.0
+                VideoResolution.FHD -> 20_000_000.0
+                VideoResolution.UHD -> 50_000_000.0
+            }
+            val codecFactor = if (codec == VideoCodec.HEVC) 0.65 else 1.0
+            return (at30 * (fps / 30.0).pow(0.75) * codecFactor).roundToLong().toInt()
+        }
+
+    /** Longest exposure a frame can have at this frame rate. */
+    val frameDurationNs: Long get() = 1_000_000_000L / fps
+
+    companion object {
+        val FRAME_RATES = listOf(24, 25, 30, 60)
+
+        /**
+         * Auto-exposure target range for a constant [fps]: exactly [fps, fps] when offered,
+         * otherwise the range ending at [fps] with the highest floor. Pairs are (lower, upper).
+         */
+        fun aeFpsRange(fps: Int, ranges: List<Pair<Int, Int>>): Pair<Int, Int>? =
+            ranges.firstOrNull { it.first == fps && it.second == fps }
+                ?: ranges.filter { it.second == fps }.maxByOrNull { it.first }
+
+        /**
+         * The spec that will really be recorded: the requested one, stepped down to what the camera
+         * ([maxFps] per resolution) and the encoder ([encodes]) can do.
+         */
+        fun resolve(
+            requested: VideoSpec,
+            maxFps: Map<VideoResolution, Int>,
+            encodes: (VideoCodec, VideoResolution, Int) -> Boolean,
+        ): VideoSpec? {
+            val codecs = listOf(requested.codec) + VideoCodec.entries.filter { it != requested.codec }
+            val resolutions = VideoResolution.entries.filter { it.ordinal <= requested.resolution.ordinal }.reversed() +
+                VideoResolution.entries.filter { it.ordinal > requested.resolution.ordinal }
+            val rates = FRAME_RATES.filter { it <= requested.fps }.reversed() + FRAME_RATES.filter { it > requested.fps }
+            for (codec in codecs) for (res in resolutions) {
+                val max = maxFps[res] ?: continue
+                for (fps in rates) {
+                    if (fps <= max && encodes(codec, res, fps)) return VideoSpec(res, fps, codec)
+                }
+            }
+            return null
+        }
+    }
+}
 
 /** The manual parameters the Pro bar exposes, in the order they are shown. */
 enum class ProControl { EV, ISO, SHUTTER, WB, FOCUS }
@@ -54,6 +128,15 @@ data class CameraInfo(
     /** 35 mm equivalent focal lengths of the physical lenses behind a logical camera. */
     val physicalEquivalentFocals: List<Float>,
     val hasOis: Boolean,
+    /** Electronic (video) stabilisation: CONTROL_VIDEO_STABILIZATION_MODE_ON. */
+    val hasEis: Boolean,
+    /** Highest constant frame rate the camera can record at each video size it offers. */
+    val videoMaxFps: Map<VideoResolution, Int>,
+    /** 16:9 preview for the video modes. */
+    val videoPreviewSize: Size,
+    /** Target frame-rate ranges the auto-exposure accepts. */
+    val aeFpsRanges: List<Range<Int>>,
+    val hasContinuousVideoAf: Boolean,
     val maxAfRegions: Int,
     val maxAeRegions: Int,
     val lensShadingMapAvailable: Boolean,
@@ -77,6 +160,13 @@ data class RequestParams(
     /** Tap-to-focus point in normalized view coordinates, or null for continuous AF. */
     val focusPoint: NormalizedPoint? = null,
     val aeAfLocked: Boolean = false,
+    /** Video modes: frames at a constant [fps], AF and stabilisation tuned for motion. */
+    val video: Boolean = false,
+    val fps: Int = 30,
+    /** Optical stabilisation (when the lens has it). */
+    val ois: Boolean = true,
+    /** Electronic stabilisation, video only (when the camera has it). */
+    val eis: Boolean = false,
 ) {
     val manualExposure: Boolean get() = iso != null && exposureNs != null
 }
@@ -118,10 +208,14 @@ object Stops {
         15.0, 20.0, 25.0, 30.0,
     ).map { formatSeconds(it) to it }
 
-    fun shutter(range: Range<Long>): List<Long> =
-        shutterStops.map { (it.second * 1e9).roundToLong() }
-            .filter { it in range.lower..range.upper }
-            .ifEmpty { listOf(range.lower, range.upper).distinct() }
+    /** Shutter stops the sensor can do; in video, none longer than one frame ([maxNs]). */
+    fun shutter(range: Range<Long>, maxNs: Long? = null): List<Long> {
+        val upper = minOf(range.upper, maxNs ?: Long.MAX_VALUE)
+        return shutterStops.map { (it.second * 1e9).roundToLong() }
+            // A nominal 1/30 is 33.33 ms: accept a stop within 1 % of one frame.
+            .filter { it >= range.lower && it <= upper + upper / 100 }
+            .ifEmpty { listOf(range.lower, upper).distinct() }
+    }
 
     /** Focus stops in diopters, from infinity (0) to the closest distance. */
     fun focus(minFocusDiopters: Float, calibrated: Boolean): List<Float> {
@@ -232,6 +326,14 @@ object Format {
             m >= 1f -> "%.1f m".format(m)
             else -> "${(m * 100f).roundToInt()} cm"
         }
+    }
+
+    /** Recording time: 00:07, 12:34, 1:02:03. */
+    fun duration(seconds: Long): String {
+        val h = seconds / 3600
+        val m = (seconds / 60) % 60
+        val sec = seconds % 60
+        return if (h > 0) "%d:%02d:%02d".format(Locale.US, h, m, sec) else "%02d:%02d".format(Locale.US, m, sec)
     }
 
     fun zoom(z: Float): String {

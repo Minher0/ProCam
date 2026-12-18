@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,10 +28,14 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Timer10
 import androidx.compose.material.icons.outlined.Timer3
+import androidx.compose.material.icons.outlined.VideoStable
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +64,10 @@ import com.procam.R
 import com.procam.camera.CaptureFormat
 import com.procam.camera.FlashMode
 import com.procam.camera.TimerDelay
+import com.procam.camera.VideoCodec
+import com.procam.camera.VideoResolution
+import com.procam.camera.VideoSpec
+import kotlin.math.roundToInt
 import com.procam.ui.theme.Haptic
 import com.procam.ui.theme.LocalHaptics
 import com.procam.ui.theme.LocalMotion
@@ -66,9 +75,25 @@ import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
 
+/** What the top bar shows in the video modes. */
+@Immutable
+data class VideoBarState(
+    /** The format that will really be recorded. */
+    val active: VideoSpec?,
+    /** What this camera and the encoders can record: frame rates and codecs per size. */
+    val support: Map<VideoResolution, Map<Int, Set<VideoCodec>>>,
+)
+
+/** The stabilisation switches; a null switch is not offered (lens without OIS, stills and EIS). */
+@Immutable
+data class StabilizationState(val ois: Boolean?, val eis: Boolean?) {
+    val any: Boolean get() = ois == true || eis == true
+}
+
 /**
  * Top bar on black: flash, timer, the format chip (centre, the one thing a RAW shooter checks
- * before every shot) and settings. Icons counter-rotate with the phone via [iconRotation].
+ * before every shot; the video format in the video modes), stabilisation (Pro and video) and
+ * settings. Icons counter-rotate with the phone via [iconRotation].
  */
 @Composable
 fun TopBar(
@@ -84,8 +109,16 @@ fun TopBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     initialMenuOpen: Boolean = false,
+    video: VideoBarState? = null,
+    onVideo: (VideoSpec) -> Unit = {},
+    stabilization: StabilizationState? = null,
+    onStabilization: (StabilizationState) -> Unit = {},
+    /** While recording: the format and the camera cannot change. */
+    locked: Boolean = false,
+    initialStabilizationOpen: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(initialMenuOpen) }
+    var stabOpen by remember { mutableStateOf(initialStabilizationOpen) }
     Row(
         modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -106,23 +139,44 @@ fun TopBar(
             TimerDelay.THREE -> Icons.Outlined.Timer3 to R.string.timer_3
             TimerDelay.TEN -> Icons.Outlined.Timer10 to R.string.timer_10
         }
-        BarIcon(timerIcon, stringResource(R.string.cd_timer), stringResource(timerState), active = timer != TimerDelay.OFF, rotation = iconRotation, onClick = onTimer)
+        BarIcon(timerIcon, stringResource(R.string.cd_timer), stringResource(timerState), active = timer != TimerDelay.OFF, rotation = iconRotation, enabled = !locked, onClick = onTimer)
 
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            FormatChip(format, rawSupported, onClick = { menuOpen = true })
-            FormatMenu(
-                expanded = menuOpen,
-                current = format,
-                rawSupported = rawSupported,
-                onSelect = {
-                    onFormat(it)
-                    menuOpen = false
-                },
-                onDismiss = { menuOpen = false },
-            )
+            if (video != null) {
+                VideoChip(video.active, enabled = !locked, onClick = { menuOpen = true })
+                TopMenu(expanded = menuOpen && !locked, onDismiss = { menuOpen = false }) {
+                    VideoMenuContent(video, onVideo)
+                }
+            } else {
+                FormatChip(format, rawSupported, onClick = { menuOpen = true })
+                FormatMenu(
+                    expanded = menuOpen,
+                    current = format,
+                    rawSupported = rawSupported,
+                    onSelect = {
+                        onFormat(it)
+                        menuOpen = false
+                    },
+                    onDismiss = { menuOpen = false },
+                )
+            }
         }
 
-        Spacer(Modifier.size(48.dp))
+        if (stabilization != null) {
+            Box {
+                BarIcon(
+                    Icons.Outlined.VideoStable, stringResource(R.string.cd_stabilization),
+                    stringResource(if (stabilization.any) R.string.stab_state_on else R.string.stab_state_off),
+                    active = stabilization.any, rotation = iconRotation, enabled = !locked, onClick = { stabOpen = true },
+                )
+                // Right edge 8 dp from the screen's: past the settings button (48 dp), less the bar padding.
+                TopMenu(expanded = stabOpen && !locked, onDismiss = { stabOpen = false }, alignment = Alignment.TopEnd, offsetX = 48) {
+                    StabilizationMenuContent(stabilization, onStabilization)
+                }
+            }
+        } else {
+            Spacer(Modifier.size(48.dp))
+        }
         BarIcon(Icons.Outlined.Settings, stringResource(R.string.cd_settings), null, active = false, rotation = iconRotation, onClick = onSettings)
     }
 }
@@ -134,14 +188,16 @@ private fun BarIcon(
     state: String?,
     active: Boolean,
     rotation: () -> Float,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val motion = LocalMotion.current
     Box(
         Modifier
             .size(48.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(ProShapes.Pill)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = description
                 if (state != null) stateDescription = state
@@ -205,8 +261,8 @@ private fun formatName(f: CaptureFormat) = stringResource(
 )
 
 /**
- * Pull-down menu anchored under the chip. Grows from the chip (scale 0.95 -> 1, fastSpatial) and
- * stays mounted while it fades out.
+ * The photo format menu: JPEG, RAW or both, with what each is for. A lens without RAW offers
+ * JPEG only and says why.
  */
 @Composable
 private fun FormatMenu(
@@ -216,70 +272,224 @@ private fun FormatMenu(
     onSelect: (CaptureFormat) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val motion = LocalMotion.current
     val haptics = LocalHaptics.current
+    TopMenu(expanded = expanded, onDismiss = onDismiss) {
+        val options = if (rawSupported) CaptureFormat.entries else listOf(CaptureFormat.JPEG)
+        options.forEach { f ->
+            val selected = f == current || (!rawSupported && f == CaptureFormat.JPEG)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(ProShapes.MenuRow)
+                    .clickable(role = Role.RadioButton) {
+                        haptics.perform(Haptic.PRESS)
+                        onSelect(f)
+                    }
+                    .semantics { this.selected = selected }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(formatName(f), style = ProType.Headline, color = ProColors.Label)
+                    Text(
+                        stringResource(
+                            when (f) {
+                                CaptureFormat.JPEG -> R.string.format_jpeg_detail
+                                CaptureFormat.RAW -> R.string.format_raw_detail
+                                CaptureFormat.RAW_JPEG -> R.string.format_raw_jpeg_detail
+                            },
+                        ),
+                        style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+                        color = ProColors.Label2,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = ProColors.Safelight)
+                else Spacer(Modifier.size(24.dp))
+            }
+        }
+        if (!rawSupported) {
+            Text(
+                stringResource(R.string.format_raw_unsupported),
+                style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+                color = ProColors.Label2,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Pull-down panel anchored under the top bar. Grows from its anchor (scale 0.95 -> 1, fastSpatial)
+ * and stays mounted while it fades out.
+ */
+@Composable
+private fun TopMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    alignment: Alignment = Alignment.TopCenter,
+    offsetX: Int = 0,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val motion = LocalMotion.current
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = expanded
     if (!visible.currentState && !visible.targetState) return
-    val origin = TransformOrigin(0.5f, 0f)
-    val offsetY = with(LocalDensity.current) { 44.dp.roundToPx() }
+    val origin = if (alignment == Alignment.TopEnd) TransformOrigin(0.9f, 0f) else TransformOrigin(0.5f, 0f)
+    val density = LocalDensity.current
+    val offset = with(density) { IntOffset(offsetX.dp.roundToPx(), 44.dp.roundToPx()) }
     Popup(
-        alignment = Alignment.TopCenter,
-        offset = IntOffset(0, offsetY),
+        alignment = alignment,
+        offset = offset,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
         AnimatedVisibility(visibleState = visible, enter = motion.popupIn(origin), exit = motion.popupOut(origin)) {
             Column(
                 Modifier
-                    .widthIn(min = 280.dp, max = 320.dp)
+                    .widthIn(min = 280.dp, max = 340.dp)
                     .clip(ProShapes.Menu)
                     .background(ProColors.Sheet)
                     .padding(6.dp),
-            ) {
-                val options = if (rawSupported) CaptureFormat.entries else listOf(CaptureFormat.JPEG)
-                options.forEach { f ->
-                    val selected = f == current || (!rawSupported && f == CaptureFormat.JPEG)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(ProShapes.MenuRow)
-                            .clickable(role = Role.RadioButton) {
-                                haptics.perform(Haptic.PRESS)
-                                onSelect(f)
-                            }
-                            .semantics { this.selected = selected }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(formatName(f), style = ProType.Headline, color = ProColors.Label)
-                            Text(
-                                stringResource(
-                                    when (f) {
-                                        CaptureFormat.JPEG -> R.string.format_jpeg_detail
-                                        CaptureFormat.RAW -> R.string.format_raw_detail
-                                        CaptureFormat.RAW_JPEG -> R.string.format_raw_jpeg_detail
-                                    },
-                                ),
-                                style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
-                                color = ProColors.Label2,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = ProColors.Safelight)
-                        else Spacer(Modifier.size(24.dp))
-                    }
-                }
-                if (!rawSupported) {
-                    Text(
-                        stringResource(R.string.format_raw_unsupported),
-                        style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
-                        color = ProColors.Label2,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
+                content = content,
+            )
         }
+    }
+}
+
+@Composable
+private fun VideoChip(spec: VideoSpec?, enabled: Boolean, onClick: () -> Unit) {
+    val text = spec?.let { "${it.resolution.label} \u00B7 " + stringResource(R.string.video_fps_value, it.fps) }
+        ?: stringResource(R.string.mode_video)
+    val description = stringResource(R.string.cd_video_format)
+    Box(
+        Modifier
+            .height(48.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .clip(ProShapes.Pill)
+            .clickable(enabled = enabled, role = Role.DropdownList, onClick = onClick)
+            .semantics {
+                contentDescription = description
+                stateDescription = text
+            }
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .clip(ProShapes.Pill)
+                .border(1.dp, ProColors.Signal.copy(alpha = 0.6f), ProShapes.Pill)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            Text(text, style = ProType.Footnote, color = ProColors.Label)
+        }
+    }
+}
+
+/** Size, frame rate and codec; values the camera cannot record with the others are greyed out. */
+@Composable
+private fun VideoMenuContent(video: VideoBarState, onVideo: (VideoSpec) -> Unit) {
+    val spec = video.active ?: return
+    val support = video.support
+    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        MenuLabel(stringResource(R.string.video_resolution))
+        Segmented(
+            VideoResolution.entries.map { it to 0 }, spec.resolution,
+            onSelect = { onVideo(spec.copy(resolution = it)) },
+            enabled = { it in support },
+        ) { r, _ -> Text(r.label, style = ProType.Footnote) }
+        Spacer(Modifier.height(12.dp))
+        MenuLabel(stringResource(R.string.video_frame_rate))
+        Segmented(
+            VideoSpec.FRAME_RATES.map { it to 0 }, spec.fps,
+            onSelect = { onVideo(spec.copy(fps = it)) },
+            enabled = { support[spec.resolution]?.containsKey(it) == true },
+        ) { f, _ -> Text(f.toString(), style = ProType.Footnote) }
+        Spacer(Modifier.height(12.dp))
+        MenuLabel(stringResource(R.string.video_codec))
+        Segmented(
+            VideoCodec.entries.map { it to 0 }, spec.codec,
+            onSelect = { onVideo(spec.copy(codec = it)) },
+            enabled = { support[spec.resolution]?.get(spec.fps)?.contains(it) == true },
+        ) { c, _ -> Text(c.label, style = ProType.Footnote) }
+        Spacer(Modifier.height(10.dp))
+        val mbps = spec.bitRate / 1_000_000.0
+        val mbPerMinute = (spec.bitRate / 8.0 * 60 / 1_000_000).roundToInt()
+        Text(
+            stringResource(R.string.video_bitrate, mbps.roundToInt(), mbPerMinute) + "\n" +
+                stringResource(if (spec.codec == VideoCodec.HEVC) R.string.video_codec_hevc_detail else R.string.video_codec_h264_detail),
+            style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+            color = ProColors.Label2,
+        )
+    }
+}
+
+@Composable
+private fun MenuLabel(text: String) {
+    Text(text, style = ProType.Subhead, color = ProColors.Label2, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
+}
+
+/** Optical and electronic stabilisation, each with what it does and when to turn it off. */
+@Composable
+private fun StabilizationMenuContent(state: StabilizationState, onChange: (StabilizationState) -> Unit) {
+    Text(
+        stringResource(R.string.stab_title),
+        style = ProType.Headline, color = ProColors.Label,
+        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
+    )
+    MenuToggle(
+        title = stringResource(R.string.stab_ois),
+        detail = stringResource(if (state.ois == null) R.string.stab_unavailable else R.string.stab_ois_detail),
+        checked = state.ois == true,
+        enabled = state.ois != null,
+        onChange = { onChange(state.copy(ois = it)) },
+    )
+    if (state.eis != null || state.ois != null) {
+        MenuToggle(
+            title = stringResource(R.string.stab_eis),
+            detail = stringResource(if (state.eis == null) R.string.stab_eis_unavailable else R.string.stab_eis_detail),
+            checked = state.eis == true,
+            enabled = state.eis != null,
+            onChange = { onChange(state.copy(eis = it)) },
+        )
+    }
+}
+
+@Composable
+private fun MenuToggle(title: String, detail: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val haptics = LocalHaptics.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(ProShapes.MenuRow)
+            .clickable(enabled = enabled, role = Role.Switch) {
+                haptics.perform(if (!checked) Haptic.TOGGLE_ON else Haptic.TOGGLE_OFF)
+                onChange(!checked)
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = ProType.Body, color = if (enabled) ProColors.Label else ProColors.Label2)
+            Text(
+                detail,
+                style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+                color = ProColors.Label2,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ProColors.Black,
+                checkedTrackColor = ProColors.Safelight,
+                checkedBorderColor = ProColors.Safelight,
+                uncheckedThumbColor = ProColors.Label,
+                uncheckedTrackColor = ProColors.Fill,
+                uncheckedBorderColor = ProColors.Fill,
+            ),
+        )
     }
 }

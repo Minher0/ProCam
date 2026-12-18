@@ -25,6 +25,19 @@ import com.procam.camera.ProControl
 import com.procam.camera.RequestParams
 import com.procam.camera.StillSpec
 import com.procam.camera.TimerDelay
+import com.procam.camera.EncoderSupport
+import com.procam.camera.PendingVideo
+import com.procam.camera.VideoCodec
+import com.procam.camera.VideoFiles
+import com.procam.camera.VideoResolution
+import com.procam.camera.VideoSpec
+import android.Manifest
+import android.content.pm.PackageManager
+import android.util.Size
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +71,9 @@ data class UiMessage(
 
 /** A long exposure in progress, so the shutter ring can show it on the same clock. */
 data class ExposureClock(val startedAt: Long, val durationMs: Long)
+
+/** A recording in progress: when it started (for the counter) and whether it has sound. */
+data class RecordingClock(val startedAt: Long, val audio: Boolean)
 
 data class ZoomRequest(val target: Float, val id: Long = SystemClock.uptimeMillis())
 
@@ -96,9 +112,18 @@ data class CameraUiState(
     val settings: AppSettings = AppSettings(),
     /** True between a camera (re)configuration and its first frame: the UI holds the last frame. */
     val switching: Boolean = true,
+    /** Video modes: the format this camera really records (settings.video stepped down to it). */
+    val activeVideo: VideoSpec? = null,
+    /** What this camera and the encoders can record: frame rates and codecs per size. */
+    val videoSupport: Map<VideoResolution, Map<Int, Set<VideoCodec>>> = emptyMap(),
+    val recording: RecordingClock? = null,
 ) {
     val mode: CaptureMode get() = settings.mode
     val format: CaptureFormat get() = settings.format
+
+    /** Size of the frames the viewfinder shows: 4:3 for stills, 16:9 for video. */
+    val previewSize: Size?
+        get() = info?.let { if (mode.video) it.videoPreviewSize else it.previewSize }
 
     /** Format that will really be written, given what this lens supports. */
     val effectiveFormat: CaptureFormat
@@ -128,6 +153,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     private val engine = CameraEngine(app)
     private val saver = MediaSaver(app)
+    private val videoFiles = VideoFiles(app)
+    /** The file the current recording writes to. */
+    private var pendingVideo: PendingVideo? = null
+    private var recordingThumb: Thumbnail? = null
     private val store = SettingsStore(app)
 
     private val _state = MutableStateFlow(initialState())
@@ -183,13 +212,35 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         val catalog = engine.catalog
         val id = catalog.backId ?: catalog.frontId
         val front = id != null && id == catalog.frontId && catalog.backId == null
-        return CameraUiState(
+        val s = CameraUiState(
             front = front,
             cameraId = id,
             info = id?.let { runCatching { catalog.info(it) }.getOrNull() },
             lenses = runCatching { catalog.lensOptions(front) }.getOrDefault(emptyList()),
             settings = store.load(),
         )
+        return withVideo(s)
+    }
+
+    private val supportCache = HashMap<String, Map<VideoResolution, Map<Int, Set<VideoCodec>>>>()
+
+    /** Every size / frame rate / codec this camera and the phone's encoders can record. */
+    private fun videoSupportFor(info: CameraInfo) = supportCache.getOrPut(info.id) {
+        info.videoMaxFps.mapValues { (res, max) ->
+            VideoSpec.FRAME_RATES.filter { it <= max }
+                .associateWith { fps -> VideoCodec.entries.filter { EncoderSupport.supports(it, res, fps) }.toSet() }
+                .filterValues { it.isNotEmpty() }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    /** State with the video format this camera will record: the requested one, or the closest it can do. */
+    private fun withVideo(s: CameraUiState): CameraUiState {
+        val info = s.info
+        if (info == null || !s.mode.video) return s.copy(activeVideo = null)
+        val support = videoSupportFor(info)
+        val active = VideoSpec.resolve(s.settings.video, info.videoMaxFps) { c, r, f -> support[r]?.get(f)?.contains(c) == true }
+            ?: VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264)
+        return s.copy(activeVideo = active, videoSupport = support)
     }
 
     // region lifecycle
@@ -218,6 +269,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         requestOpen()
     }
 
+    fun hasAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     fun isShutterKeyActive(): Boolean = !suspended && resumed && _state.value.permissionGranted
 
     /** Volume and camera keys. Returns false when the viewfinder is not showing. */
@@ -245,13 +299,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 val texture = surface
                 val s = _state.value
                 val id = s.cameraId
+                // Whatever comes next, a recording ends first, and is saved.
+                finishRecording()
                 if (!resumed || suspended || !s.permissionGranted || texture == null || id == null) {
                     engine.close()
                     return@withLock
                 }
-                mutate(push = false) { it.copy(switching = true) }
-                if (s.format.raw && s.info?.supportsRaw != true) showMessage(R.string.msg_raw_unavailable)
-                engine.open(id, texture, s.effectiveFormat, buildParams(_state.value))
+                mutate(push = false) { withVideo(it.copy(switching = true)) }
+                val now = _state.value
+                if (!now.mode.video && now.format.raw && now.info?.supportsRaw != true) showMessage(R.string.msg_raw_unavailable)
+                engine.open(id, texture, now.effectiveFormat, buildParams(now), video = now.activeVideo)
             }
         }
     }
@@ -277,29 +334,30 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     private fun isPriority(s: CameraUiState): Boolean =
-        s.mode == CaptureMode.PRO && s.info?.manualSensor == true &&
+        s.mode.pro && s.info?.manualSensor == true &&
             ((s.manual.iso == null) != (s.manual.exposureNs == null))
 
     private fun exposureProduct(s: CameraUiState): Double {
         val m = s.manual
-        if (s.mode == CaptureMode.PRO && m.iso != null && m.exposureNs != null) return m.iso * m.exposureNs / 1e9
+        if (s.mode.pro && m.iso != null && m.exposureNs != null) return m.iso * m.exposureNs / 1e9
         val r = engine.readout.value
         return if (r.iso > 0 && r.exposureNs > 0) r.iso * r.exposureNs / 1e9 else 100.0 / 60.0
     }
 
     private fun buildParams(s: CameraUiState): RequestParams {
         val info = s.info
-        val pro = s.mode == CaptureMode.PRO
+        val pro = s.mode.pro
         val m = if (pro) s.manual else ManualValues()
         var iso = m.iso
         var exposure = m.exposureNs
+        val longest = longestShutter(s)
         if (info == null || !info.manualSensor) {
             iso = null
             exposure = null
         } else if (iso != null && exposure == null) {
             val e = softExposure ?: exposureProduct(s)
             exposure = (e / iso * 1e9).toLong()
-                .coerceIn(info.exposureRange.lower, minOf(info.exposureRange.upper, MAX_AUTO_SHUTTER_NS))
+                .coerceIn(info.exposureRange.lower, minOf(info.exposureRange.upper, longest))
         } else if (iso == null && exposure != null) {
             val e = softExposure ?: exposureProduct(s)
             iso = (e / (exposure / 1e9)).toInt().coerceIn(info.isoRange.lower, info.isoRange.upper)
@@ -314,8 +372,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             flash = s.flash,
             focusPoint = s.focusPoint,
             aeAfLocked = s.aeAfLocked,
-        )
+            video = s.mode.video,
+            fps = s.activeVideo?.fps ?: 30,
+            // Photo mode always stabilises; Pro and video follow the switch.
+            ois = s.mode == CaptureMode.PHOTO || s.settings.ois,
+            eis = s.settings.eis,
+        ).let { p ->
+            // In video no frame can last longer than 1/fps.
+            if (s.mode.video && p.exposureNs != null) p.copy(exposureNs = p.exposureNs.coerceAtMost(longest)) else p
+        }
     }
+
+    /** Longest shutter the priority meter may pick: 1/4 s for stills, one frame in video. */
+    private fun longestShutter(s: CameraUiState): Long =
+        s.activeVideo?.takeIf { s.mode.video }?.frameDurationNs ?: MAX_AUTO_SHUTTER_NS
 
     override fun setManual(transform: (ManualValues) -> ManualValues) = mutate { it.copy(manual = transform(it.manual)) }
 
@@ -327,13 +397,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     override fun setMode(mode: CaptureMode) {
-        if (mode == _state.value.mode) return
+        val s = _state.value
+        if (mode == s.mode || s.recording != null) return
         updateSettings { it.copy(mode = mode) }
-        mutate { it.copy(activeControl = null) }
+        mutate {
+            // Video lights with the torch or not at all; a flash setting would mean nothing there.
+            val flash = if (mode.video && it.flash != FlashMode.TORCH) FlashMode.OFF else it.flash
+            it.copy(activeControl = null, flash = flash)
+        }
     }
 
     override fun cycleFlash() = mutate {
-        val next = FlashMode.entries[(it.flash.ordinal + 1) % FlashMode.entries.size]
+        val next = if (it.mode.video) {
+            if (it.flash == FlashMode.TORCH) FlashMode.OFF else FlashMode.TORCH
+        } else {
+            FlashMode.entries[(it.flash.ordinal + 1) % FlashMode.entries.size]
+        }
         it.copy(flash = next)
     }
 
@@ -353,9 +432,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_state.value.settings)
+        val before = _state.value
+        val next = transform(before.settings)
         mutate { it.copy(settings = next) }
         store.save(next)
+        // Photo <-> video changes the preview and the session; so does another video format.
+        val reopen = before.mode.video != next.mode.video ||
+            (next.mode.video && before.settings.video != next.video)
+        if (reopen) {
+            mutate(push = false) { withVideo(it.copy(switching = true)) }
+            requestOpen()
+        }
     }
 
     /** Feeds the light meter: drives ISO/shutter priority and the full-manual meter readout. */
@@ -370,7 +457,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         if (abs(error) < METER_DEADBAND_EV) return
         var next = e * 2.0.pow(-error * 0.5)
         s.manual.iso?.let { iso ->
-            next = next.coerceIn(iso * info.exposureRange.lower / 1e9, iso * minOf(info.exposureRange.upper, MAX_AUTO_SHUTTER_NS) / 1e9)
+            next = next.coerceIn(iso * info.exposureRange.lower / 1e9, iso * minOf(info.exposureRange.upper, longestShutter(s)) / 1e9)
         }
         s.manual.exposureNs?.let { t ->
             next = next.coerceIn(info.isoRange.lower * t / 1e9, info.isoRange.upper * t / 1e9)
@@ -412,12 +499,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     override fun selectLens(option: LensOption) {
         val s = _state.value
-        if (option.cameraId != s.cameraId) switchCamera(option.cameraId, option.zoom)
+        if (option.cameraId != s.cameraId) {
+            // Another camera means another session: not in the middle of a recording.
+            if (s.recording == null) switchCamera(option.cameraId, option.zoom)
+        }
         else _zoomRequests.tryEmit(ZoomRequest(option.zoom))
     }
 
     override fun flipCamera() {
         val s = _state.value
+        if (s.recording != null) return
         val front = !s.front
         val id = (if (front) engine.catalog.frontId else engine.catalog.backId) ?: return
         mutate(push = false) { it.copy(front = front, lenses = engine.catalog.lensOptions(front)) }
@@ -437,7 +528,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 manual = clampManual(it.manual, info),
                 photoEv = 0,
                 switching = true,
-            )
+            ).let(::withVideo)
         }
         requestOpen()
     }
@@ -459,13 +550,18 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     override fun onShutter() {
         val s = _state.value
+        if (s.recording != null) {
+            stopRecording()
+            return
+        }
         if (s.countdown != null) {
             countdownJob?.cancel()
             return
         }
         if (s.capturing || s.switching) return
+        val action = if (s.mode.video) ::startRecording else ::capture
         if (s.timer == TimerDelay.OFF) {
-            capture()
+            action()
             return
         }
         countdownJob = viewModelScope.launch {
@@ -477,7 +573,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             } finally {
                 _state.value = _state.value.copy(countdown = null)
             }
-            capture()
+            action()
         }
     }
 
@@ -518,6 +614,78 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             }
             saved.any?.let { _state.value = _state.value.copy(lastUri = it) }
             reportSave(saved)
+        }
+    }
+
+    // endregion
+
+    // region video
+
+    private fun startRecording() {
+        val s = _state.value
+        val info = s.info ?: return
+        if (s.activeVideo == null || s.recording != null) return
+        val orientation = _orientation.value
+        val hint = Geometry.jpegOrientation(info.sensorOrientation, orientation, info.isFront)
+        val audio = hasAudioPermission()
+        val takenAt = System.currentTimeMillis()
+        val thumb = runCatching { frameSource?.invoke() }.getOrNull()
+        _state.value = s.copy(capturing = true)
+        viewModelScope.launch {
+            openMutex.withLock {
+                val file = try {
+                    withContext(Dispatchers.IO) { videoFiles.create(videoFiles.baseName(takenAt), takenAt) }
+                } catch (e: CancellationException) {
+                    _state.value = _state.value.copy(capturing = false)
+                    throw e
+                } catch (e: Exception) {
+                    _state.value = _state.value.copy(capturing = false)
+                    showMessage(if (MediaSaver.isOutOfSpace(e)) R.string.msg_save_no_space else R.string.msg_record_failed, MediaSaver.reason(e))
+                    return@withLock
+                }
+                try {
+                    engine.startRecording(file, audio, hint)
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) { videoFiles.discard(file) }
+                    _state.value = _state.value.copy(capturing = false)
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) { videoFiles.discard(file) }
+                    _state.value = _state.value.copy(capturing = false)
+                    showMessage(R.string.msg_record_failed, MediaSaver.reason(e))
+                    return@withLock
+                }
+                pendingVideo = file
+                recordingThumb = thumb?.let { Thumbnail(it, orientation, takenAt) }
+                _state.value = _state.value.copy(capturing = false, recording = RecordingClock(SystemClock.uptimeMillis(), audio))
+                if (!audio) showMessage(R.string.msg_no_audio)
+            }
+        }
+    }
+
+    private fun stopRecording() {
+        if (pendingVideo == null) return
+        viewModelScope.launch { openMutex.withLock { finishRecording() } }
+    }
+
+    /** Stops the recording in progress, if any, and publishes the file (or drops an empty one). */
+    private suspend fun finishRecording() {
+        val file = pendingVideo ?: return
+        pendingVideo = null
+        val thumb = recordingThumb
+        recordingThumb = null
+        _state.value = _state.value.copy(recording = null, capturing = true)
+        withContext(NonCancellable) {
+            val ok = engine.stopRecording()
+            withContext(Dispatchers.IO) {
+                if (ok) runCatching { videoFiles.publish(file) } else videoFiles.discard(file)
+            }
+            _state.value = _state.value.copy(capturing = false)
+            if (ok) {
+                _state.value = _state.value.copy(lastUri = file.uri, thumbnail = thumb ?: _state.value.thumbnail)
+            } else {
+                showMessage(R.string.msg_record_too_short)
+            }
         }
     }
 

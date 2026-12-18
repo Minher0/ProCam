@@ -113,6 +113,31 @@ fun RawBadge(modifier: Modifier = Modifier) {
     )
 }
 
+/** "12 photos · 2 videos", or just one of them. */
+@Composable
+private fun galleryCount(items: List<GalleryItem>): String {
+    val videos = items.count { it.isVideo }
+    val photos = items.size - videos
+    val parts = listOfNotNull(
+        if (photos > 0 || videos == 0) pluralStringResource(R.plurals.gallery_count, photos, photos) else null,
+        if (videos > 0) pluralStringResource(R.plurals.gallery_video_count, videos, videos) else null,
+    )
+    return parts.joinToString(" \u00B7 ")
+}
+
+/** Video length, bottom right of a video's thumbnail: "▶ 01:23". */
+@Composable
+fun DurationBadge(durationMs: Long, modifier: Modifier = Modifier) {
+    Text(
+        "\u25B6 " + com.procam.camera.Format.duration(durationMs / 1000),
+        style = ProType.Caption,
+        color = ProColors.Label,
+        modifier = modifier
+            .background(ProColors.Scrim, ProShapes.Pill)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
 /** All ProCam photos, newest first, three or more per row depending on width. */
 @Composable
 fun GalleryGrid(
@@ -145,7 +170,7 @@ fun GalleryGrid(
             Text(stringResource(R.string.gallery_title), style = ProType.Title, color = ProColors.Label)
             if (!items.isNullOrEmpty()) {
                 Text(
-                    pluralStringResource(R.plurals.gallery_count, items.size, items.size),
+                    galleryCount(items),
                     style = ProType.Subhead,
                     color = ProColors.Label2,
                 )
@@ -217,6 +242,7 @@ private fun GridCell(item: GalleryItem, index: Int, rootSize: IntSize, onClick: 
     ) {
         PhotoThumbnail(item, Modifier.fillMaxSize())
         if (item.raw != null) RawBadge(Modifier.align(Alignment.BottomStart).padding(4.dp))
+        if (item.isVideo) DurationBadge(item.durationMs, Modifier.align(Alignment.BottomEnd).padding(4.dp))
     }
 }
 

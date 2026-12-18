@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">ProCam</string>
 
     <!-- Messages -->
@@ -93,6 +93,10 @@
         <item quantity="one">%d photo</item>
         <item quantity="other">%d photos</item>
     </plurals>
+    <plurals name="gallery_video_count">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
     <string name="gallery_empty_title">No photos yet</string>
     <string name="gallery_empty_body">Photos you take with ProCam appear here.</string>
     <string name="gallery_take_photo">Take a Photo</string>
@@ -118,4 +122,36 @@
     <string name="peaking_amber">Amber</string>
     <string name="peaking_green">Green</string>
     <string name="peaking_magenta">Magenta</string>
+
+    <!-- Video -->
+    <string name="mode_video">VIDEO</string>
+    <string name="mode_pro_video">PRO VIDEO</string>
+    <string name="cd_record">Start recording</string>
+    <string name="cd_stop_recording">Stop recording</string>
+    <string name="cd_recording">Recording, %1$s</string>
+    <string name="cd_video_format">Video format</string>
+    <string name="cd_stabilization">Stabilization</string>
+    <string name="stab_state_on">On</string>
+    <string name="stab_state_off">Off</string>
+    <string name="video_fps_value">%1$d fps</string>
+    <string name="video_resolution">Resolution</string>
+    <string name="video_frame_rate">Frame rate</string>
+    <string name="video_codec">Codec</string>
+    <string name="video_bitrate" tools:ignore="PluralsCandidate">About %1$d Mbit/s · %2$d MB per minute</string>
+    <string name="video_codec_hevc_detail">H.265: about a third smaller than H.264 for the same quality.</string>
+    <string name="video_codec_h264_detail">H.264: plays everywhere, larger files.</string>
+    <string name="stab_title">Stabilization</string>
+    <string name="stab_ois">Optical (OIS)</string>
+    <string name="stab_ois_detail">The lens moves to cancel hand shake. Turn it off on a tripod.</string>
+    <string name="stab_unavailable">Not available on this lens.</string>
+    <string name="stab_eis">Electronic (EIS)</string>
+    <string name="stab_eis_detail">Smooths movement while filming by cropping the image slightly.</string>
+    <string name="stab_eis_unavailable">Video only, on cameras that offer it.</string>
+    <string name="msg_no_audio">Recording without sound: microphone access is off for ProCam.</string>
+    <string name="msg_record_failed">Recording couldn’t start. Try again.</string>
+    <string name="msg_record_too_short">Too short: the recording wasn’t kept.</string>
+    <string name="delete_body_video">The video will be removed from this phone.</string>
+    <string name="cd_play">Play video</string>
+    <string name="cd_pause">Pause video</string>
+    <string name="label_video">VIDEO</string>
 </resources>

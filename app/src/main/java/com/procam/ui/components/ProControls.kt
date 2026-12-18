@@ -108,8 +108,10 @@ fun rememberProModels(
     )
     // Last stop shown for each automatic value, so readings hovering between two stops stay put.
     val steady = remember(info) { HashMap<ProControl, Int>() }
-    return remember(info, m, readout, stats?.evOffset?.let { (it * 10).roundToInt() }, sLabels) {
-        buildModels(info, m, readout, stats, sLabels, setManual, steady)
+    // In video a frame cannot be exposed longer than it lasts: the speed dial stops at 1/fps.
+    val maxShutter = state.activeVideo?.takeIf { state.mode.video }?.frameDurationNs
+    return remember(info, m, readout, stats?.evOffset?.let { (it * 10).roundToInt() }, sLabels, maxShutter) {
+        buildModels(info, m, readout, stats, sLabels, setManual, steady, maxShutter)
     }
 }
 
@@ -127,6 +129,7 @@ private fun buildModels(
     l: ProLabels,
     setManual: ((ManualValues) -> ManualValues) -> Unit,
     steady: HashMap<ProControl, Int>,
+    maxShutter: Long?,
 ): List<ProModel> = buildList {
     // Automatic values are shown on the nearest 1/3 stop with hysteresis, as a camera does;
     // manual values are shown exactly as set.
@@ -168,7 +171,7 @@ private fun buildModels(
             onAuto = { setManual { it.copy(iso = if (it.iso == null) isoStops[isoIdx] else null) } },
         ))
 
-        val shutterStops = Stops.shutter(info.exposureRange)
+        val shutterStops = Stops.shutter(info.exposureRange, maxShutter)
         val tValue = m.exposureNs ?: r.exposureNs
         val tIdx = pick(ProControl.SHUTTER, shutterStops, tValue, auto = m.exposureNs == null) { a, b -> Stops.logDistance(a, b) }
         add(ProModel(

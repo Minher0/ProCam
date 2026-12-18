@@ -21,9 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -150,38 +147,6 @@ private fun Section(title: String, content: @Composable () -> Unit) {
             .background(ProColors.SheetCell),
     ) { content() }
     Spacer(Modifier.height(20.dp))
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun <T> Segmented(
-    options: List<Pair<T, Int>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    label: @Composable (T, Int) -> Unit,
-) {
-    val haptics = LocalHaptics.current
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { i, (value, text) ->
-            SegmentedButton(
-                selected = selected == value,
-                onClick = {
-                    if (selected != value) haptics.perform(Haptic.SEGMENT_TICK)
-                    onSelect(value)
-                },
-                shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = ProColors.SafelightDim,
-                    activeContentColor = ProColors.Safelight,
-                    activeBorderColor = ProColors.Separator,
-                    inactiveContainerColor = ProColors.SheetCell,
-                    inactiveContentColor = ProColors.Label,
-                    inactiveBorderColor = ProColors.Separator,
-                ),
-                icon = {},
-            ) { label(value, text) }
-        }
-    }
 }
 
 @Composable

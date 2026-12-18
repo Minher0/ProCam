@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -23,6 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.procam.camera.CaptureMode
 import com.procam.gallery.GalleryViewModel
 import com.procam.ui.CameraScreen
 import com.procam.ui.CameraViewModel
@@ -41,6 +45,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Opened as "the video camera" or "the photo camera" by another app or a shortcut.
+        if (savedInstanceState == null) {
+            when (intent?.action) {
+                MediaStore.INTENT_ACTION_VIDEO_CAMERA -> if (!vm.state.value.mode.video) vm.setMode(CaptureMode.VIDEO)
+                MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA -> if (vm.state.value.mode.video) vm.setMode(CaptureMode.PHOTO)
+            }
+        }
 
         setContent {
             ProCamTheme {
@@ -61,6 +72,17 @@ class MainActivity : ComponentActivity() {
                     onPauseOrDispose { vm.onPause() }
                 }
                 LaunchedEffect(granted) { vm.onPermission(granted) }
+
+                // The microphone is asked for the first time a video mode opens, where it makes sense.
+                val camState by vm.state.collectAsStateWithLifecycle()
+                val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                var audioAsked by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(granted, camState.mode.video) {
+                    if (granted && camState.mode.video && !audioAsked && !vm.hasAudioPermission()) {
+                        audioAsked = true
+                        audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
 
                 if (granted) {
                     CameraScreen(vm, gallery)

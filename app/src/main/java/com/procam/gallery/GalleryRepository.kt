@@ -7,6 +7,7 @@ import android.content.IntentSender
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -22,8 +23,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlin.math.roundToInt
 
-/** One photo as people think of it: a JPEG, a DNG, or both from the same shutter press. */
+/** One shot as people think of it: a JPEG, a DNG, both from the same shutter press, or a video. */
 data class GalleryItem(
     val key: Long,
     val name: String,
@@ -32,10 +34,14 @@ data class GalleryItem(
     val dateTaken: Long,
     val jpegBytes: Long = 0,
     val rawBytes: Long = 0,
+    val video: Uri? = null,
+    val videoBytes: Long = 0,
+    val durationMs: Long = 0,
 ) {
     /** The file to display and share: the JPEG when there is one. */
-    val primary: Uri get() = jpeg ?: raw!!
-    val uris: List<Uri> get() = listOfNotNull(jpeg, raw)
+    val primary: Uri get() = jpeg ?: video ?: raw!!
+    val uris: List<Uri> get() = listOfNotNull(jpeg, raw, video)
+    val isVideo: Boolean get() = video != null
 }
 
 /** Shooting data read from the file's EXIF. Any field may be missing. */
@@ -48,13 +54,18 @@ data class PhotoInfo(
     val width: Int?,
     val height: Int?,
     val model: String?,
+    /** Videos only. */
+    val durationMs: Long? = null,
+    val frameRate: Int? = null,
 )
 
 /** Reads, decodes and deletes ProCam's photos in DCIM/ProCam through MediaStore. */
 class GalleryRepository(context: Context) {
 
+    private val context = context.applicationContext
     private val resolver = context.applicationContext.contentResolver
     private val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    private val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
     private val thumbCache = object : LruCache<Long, Bitmap>((Runtime.getRuntime().maxMemory() / 16).toInt()) {
         override fun sizeOf(key: Long, value: Bitmap) = value.allocationByteCount
@@ -104,7 +115,44 @@ class GalleryRepository(context: Context) {
                 }
             }
         }
-        groups.values.sortedByDescending { it.dateTaken }
+        groups.values.toList().plus(queryVideos()).sortedByDescending { it.dateTaken }
+    }
+
+    private fun queryVideos(): List<GalleryItem> {
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DURATION,
+        )
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
+        val args = arrayOf("${MediaSaver.RELATIVE_PATH}%")
+        val out = ArrayList<GalleryItem>()
+        runCatching {
+            resolver.query(videos, projection, selection, args, null)?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val takenCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
+                val addedCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val sizeCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val durationCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                while (c.moveToNext()) {
+                    val id = c.getLong(idCol)
+                    val name = c.getString(nameCol)?.substringBeforeLast('.') ?: continue
+                    out += GalleryItem(
+                        // Keys must not collide with image ids from the other collection.
+                        key = -id, name = name, jpeg = null, raw = null,
+                        dateTaken = c.getLong(takenCol).takeIf { it > 0 } ?: (c.getLong(addedCol) * 1000),
+                        video = ContentUris.withAppendedId(videos, id),
+                        videoBytes = c.getLong(sizeCol),
+                        durationMs = c.getLong(durationCol),
+                    )
+                }
+            }
+        }
+        return out
     }
 
     /** Emits whenever the media collection changes (new photo, deletion). */
@@ -115,6 +163,7 @@ class GalleryRepository(context: Context) {
             }
         }
         resolver.registerContentObserver(collection, true, observer)
+        resolver.registerContentObserver(videos, true, observer)
         awaitClose { resolver.unregisterContentObserver(observer) }
     }
 
@@ -130,6 +179,10 @@ class GalleryRepository(context: Context) {
 
     /** Decodes the photo for the viewer, at most [maxPx] on its long side, EXIF orientation applied. */
     suspend fun decode(item: GalleryItem, maxPx: Int): Bitmap? = withContext(Dispatchers.IO) {
+        // A video's poster frame, as large as the viewer shows it.
+        item.video?.let { uri ->
+            return@withContext runCatching { resolver.loadThumbnail(uri, Size(maxPx, maxPx), null) }.getOrNull()
+        }
         item.uris.firstNotNullOfOrNull { uri ->
             runCatching {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
@@ -143,6 +196,7 @@ class GalleryRepository(context: Context) {
     }
 
     suspend fun info(item: GalleryItem): PhotoInfo? = withContext(Dispatchers.IO) {
+        item.video?.let { return@withContext videoInfo(it) }
         item.uris.firstNotNullOfOrNull { uri ->
             runCatching {
                 resolver.openInputStream(uri)?.use { stream ->
@@ -163,6 +217,28 @@ class GalleryRepository(context: Context) {
             }.getOrNull()
         }
     }
+
+    private fun videoInfo(uri: Uri): PhotoInfo? = runCatching {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri)
+            fun int(key: Int) = r.extractMetadata(key)?.toIntOrNull()
+            val rotation = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0
+            var w = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            var h = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            if (rotation % 180 != 0) w = h.also { h = w }
+            val duration = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            val frames = int(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+            val fps = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()?.roundToInt()
+                ?: if (frames != null && duration != null && duration > 0) (frames * 1000.0 / duration).roundToInt() else null
+            PhotoInfo(
+                iso = null, exposureSeconds = null, aperture = null, focalLength = null, focalLength35 = null,
+                width = w, height = h, model = null, durationMs = duration, frameRate = fps,
+            )
+        } finally {
+            r.release()
+        }
+    }.getOrNull()
 
     sealed interface DeleteResult {
         data object Deleted : DeleteResult

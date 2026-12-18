@@ -5,6 +5,29 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.procam.R
+import com.procam.camera.Format
+import com.procam.ui.RecordingClock
+import com.procam.ui.theme.ProShapes
+import com.procam.ui.theme.ProType
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
@@ -285,5 +308,41 @@ fun PeakingMask(mask: androidx.compose.ui.graphics.ImageBitmap?, modifier: Modif
             dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
             filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
         )
+    }
+}
+
+/** "● 01:23" while recording. The dot breathes (steady with reduced motion); the time ticks each second. */
+@Composable
+fun RecordingBadge(clock: RecordingClock, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val elapsed by produceState(0L, clock) {
+        while (true) {
+            value = (SystemClock.uptimeMillis() - clock.startedAt) / 1000L
+            delay(250)
+        }
+    }
+    val pulse = rememberInfiniteTransition(label = "rec")
+    val breathing by pulse.animateFloat(
+        initialValue = 1f, targetValue = 0.35f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "recDot",
+    )
+    val time = Format.duration(elapsed)
+    val description = stringResource(R.string.cd_recording, time)
+    Row(
+        modifier
+            .background(ProColors.Black.copy(alpha = 0.6f), ProShapes.Pill)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .semantics(mergeDescendants = true) { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .graphicsLayer { alpha = if (motion.enabled) breathing else 1f }
+                .background(ProColors.Signal, CircleShape),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(time, style = ProType.Value, color = ProColors.Label)
     }
 }

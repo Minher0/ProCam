@@ -36,8 +36,7 @@ class MediaSaver(context: Context) {
         val any: Uri? get() = jpeg ?: raw
     }
 
-    fun baseName(now: Date = Date()): String =
-        "PRC_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(now)
+    fun baseName(now: Date = Date()): String = baseNameFor(now)
 
     /** Saves the frames of one capture and closes their images, whatever happens. */
     suspend fun save(frames: StillFrames, rotation: Int, takenAt: Long): Saved = withContext(Dispatchers.IO) {
@@ -133,6 +132,10 @@ class MediaSaver(context: Context) {
         const val MIME_JPEG = "image/jpeg"
         const val MIME_DNG = "image/x-adobe-dng"
         val RELATIVE_PATH = "${Environment.DIRECTORY_DCIM}/ProCam"
+
+        /** PRC_20261218_180220_432: photos and videos share one naming scheme. */
+        fun baseNameFor(now: Date): String =
+            "PRC_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(now)
 
         /** True only when the device really ran out of space. */
         fun isOutOfSpace(e: Throwable?): Boolean {

@@ -59,6 +59,8 @@ import com.procam.ui.components.ProBar
 import com.procam.ui.components.ProDialPanel
 import com.procam.ui.components.ProModel
 import com.procam.ui.components.SettingsSheet
+import com.procam.ui.components.StabilizationState
+import com.procam.ui.components.VideoBarState
 import com.procam.ui.components.ShutterButton
 import com.procam.ui.components.ThumbnailButton
 import com.procam.ui.components.TopBar
@@ -172,6 +174,7 @@ fun CameraScreenContent(
     latestPhoto: Thumbnail? = state.thumbnail,
     initialSettingsOpen: Boolean = false,
     initialFormatMenuOpen: Boolean = false,
+    initialStabilizationOpen: Boolean = false,
 ) {
     val motion = LocalMotion.current
     val haptics = rememberHaptics(state.settings.haptics)
@@ -209,9 +212,16 @@ fun CameraScreenContent(
                     onFormat = actions::setFormat,
                     onSettings = { settingsOpen = true },
                     initialMenuOpen = initialFormatMenuOpen,
+                    video = if (state.mode.video) VideoBarState(state.activeVideo, state.videoSupport) else null,
+                    onVideo = { spec -> actions.updateSettings { it.copy(video = spec) } },
+                    stabilization = stabilizationState(state),
+                    onStabilization = { st -> actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = st.eis ?: it.eis) } },
+                    locked = state.recording != null,
+                    initialStabilizationOpen = initialStabilizationOpen,
                     modifier = Modifier.statusBarsPadding(),
                 )
-                val ratio = state.info?.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
+                // 3:4 for stills, 9:16 for video.
+                val ratio = state.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     viewfinder(Modifier.aspectRatio(ratio))
                 }
@@ -232,7 +242,8 @@ fun CameraScreenContent(
                     .padding(top = 28.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val pro = state.mode == CaptureMode.PRO
+                val pro = state.mode.pro
+                val recording = state.recording != null
                 Column(Modifier.widthIn(max = 600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
                         lastActive?.let { ProDialPanel(it, Modifier.padding(bottom = 4.dp)) }
@@ -248,7 +259,7 @@ fun CameraScreenContent(
                     AnimatedVisibility(pro, enter = motion.expandIn(), exit = motion.collapseOut()) {
                         ProBar(models, state.activeControl, actions::setActiveControl, Modifier.padding(bottom = 4.dp))
                     }
-                    ModeSwitch(state.mode, actions::setMode, Modifier.padding(vertical = 6.dp))
+                    ModeSwitch(state.mode, actions::setMode, Modifier.padding(vertical = 6.dp), enabled = !recording)
                     Spacer(Modifier.height(6.dp))
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 28.dp),
@@ -265,16 +276,20 @@ fun CameraScreenContent(
                             modifier = Modifier
                                 .onGloballyPositioned { thumbBounds = it.boundsInRoot() }
                                 .graphicsLayer { rotationZ = iconRotation.value },
+                            enabled = !recording,
                         )
                         ShutterButton(
                             capturing = state.capturing,
                             countingDown = state.countdown != null,
                             exposure = state.exposure,
                             onClick = actions::onShutter,
+                            video = state.mode.video,
+                            recording = recording,
                         )
                         FlipButton(
                             onClick = actions::flipCamera,
                             modifier = Modifier.graphicsLayer { rotationZ = iconRotation.value },
+                            enabled = !recording,
                         )
                     }
                 }
@@ -289,6 +304,20 @@ fun CameraScreenContent(
             )
         }
     }
+}
+
+/**
+ * The stabilisation switches this mode offers: optical in Pro and video when the lens has it,
+ * electronic in the video modes when the camera has it. Null in Photo (always stabilised).
+ */
+private fun stabilizationState(state: CameraUiState): StabilizationState? {
+    val info = state.info ?: return null
+    if (!state.mode.pro && !state.mode.video) return null
+    val st = StabilizationState(
+        ois = state.settings.ois.takeIf { info.hasOis },
+        eis = state.settings.eis.takeIf { state.mode.video && info.hasEis },
+    )
+    return st.takeIf { it.ois != null || it.eis != null }
 }
 
 @Composable

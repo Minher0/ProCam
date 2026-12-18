@@ -21,11 +21,14 @@ import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import android.util.Range
 import android.view.Surface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -78,6 +81,7 @@ data class StillSpec(
  */
 class CameraEngine(context: Context) {
 
+    private val appContext = context.applicationContext
     private val manager = context.applicationContext.getSystemService(CameraManager::class.java)
     val catalog = LensCatalog(manager)
 
@@ -92,6 +96,11 @@ class CameraEngine(context: Context) {
     private var jpegReader: ImageReader? = null
     private var rawReader: ImageReader? = null
     private var previewSurface: Surface? = null
+    /** Video modes: the recorder's persistent input surface, part of the session from the start. */
+    private var recordSurface: Surface? = null
+    private var recorder: MediaRecorder? = null
+    private var videoSpec: VideoSpec? = null
+    private var recording = false
     private var characteristics: CameraCharacteristics? = null
     private var info: CameraInfo? = null
     private var colorModel: ColorTemperatureModel? = null
@@ -132,7 +141,8 @@ class CameraEngine(context: Context) {
 
     // region lifecycle
 
-    suspend fun open(cameraId: String, texture: SurfaceTexture, format: CaptureFormat, params: RequestParams) =
+    /** Opens [cameraId] for stills in [format], or for video when [video] is set. */
+    suspend fun open(cameraId: String, texture: SurfaceTexture, format: CaptureFormat, params: RequestParams, video: VideoSpec? = null) =
         withContext(dispatcher) {
             closeInternal()
             val camInfo = catalog.info(cameraId)
@@ -141,7 +151,9 @@ class CameraEngine(context: Context) {
             colorModel = ColorTemperatureModel.from(characteristics!!)
             lastAutoCcm = null
             paramsFlow.value = params
-            texture.setDefaultBufferSize(camInfo.previewSize.width, camInfo.previewSize.height)
+            videoSpec = video
+            val preview = if (video != null) camInfo.videoPreviewSize else camInfo.previewSize
+            texture.setDefaultBufferSize(preview.width, preview.height)
             previewSurface = Surface(texture)
             try {
                 device = openDevice(cameraId)
@@ -156,7 +168,7 @@ class CameraEngine(context: Context) {
         }
 
     suspend fun reconfigure(format: CaptureFormat) = withContext(dispatcher) {
-        if (device == null) return@withContext
+        if (device == null || videoSpec != null) return@withContext
         try {
             createSession(format)
         } catch (e: CancellationException) {
@@ -180,6 +192,12 @@ class CameraEngine(context: Context) {
     private fun closeInternal() {
         pending?.fail(CancellationException("Camera closed"))
         pending = null
+        recorder?.let { r ->
+            runCatching { r.stop() }
+            r.release()
+        }
+        recorder = null
+        recording = false
         runCatching { session?.close() }
         session = null
         runCatching { device?.close() }
@@ -190,6 +208,8 @@ class CameraEngine(context: Context) {
         rawReader = null
         runCatching { previewSurface?.release() }
         previewSurface = null
+        runCatching { recordSurface?.release() }
+        recordSurface = null
         sessionFormat = null
     }
 
@@ -226,6 +246,10 @@ class CameraEngine(context: Context) {
         val dev = device ?: return
         val camInfo = info ?: return
         val preview = previewSurface ?: return
+        videoSpec?.let { spec ->
+            createVideoSession(dev, preview, spec)
+            return
+        }
         val oldJpeg = jpegReader
         val oldRaw = rawReader
         runCatching { session?.stopRepeating() }
@@ -282,6 +306,78 @@ class CameraEngine(context: Context) {
         startRepeating()
     }
 
+    /** Preview + the recorder's persistent surface, with the frame rate as a session parameter. */
+    private suspend fun createVideoSession(dev: CameraDevice, preview: Surface, spec: VideoSpec) {
+        runCatching { session?.stopRepeating() }
+        val surface = MediaCodec.createPersistentInputSurface()
+        Recorders.prime(appContext, surface, spec)
+        recordSurface = surface
+        val outputs = listOf(OutputConfiguration(preview), OutputConfiguration(surface))
+        session = suspendCancellableCoroutine { cont ->
+            val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(s: CameraCaptureSession) {
+                        if (cont.isActive) cont.resume(s) else s.close()
+                    }
+
+                    override fun onConfigureFailed(s: CameraCaptureSession) {
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException("Video session configuration failed"))
+                    }
+                })
+            runCatching {
+                val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                apply(b, paramsFlow.value, still = false)
+                config.sessionParameters = b.build()
+            }
+            dev.createCaptureSession(config)
+        }
+        sessionFormat = null
+        awaitingFirstFrame = true
+        startRepeating()
+    }
+
+    // endregion
+
+    // region video recording
+
+    /**
+     * Starts recording into [output]. The session already holds the recorder's surface, so this
+     * only adds it to the repeating request: no pause in the viewfinder.
+     */
+    suspend fun startRecording(output: PendingVideo, audio: Boolean, orientationHint: Int) = withContext(dispatcher) {
+        val spec = videoSpec ?: throw IllegalStateException("Not in a video mode")
+        val surface = recordSurface ?: throw IllegalStateException("Camera not ready")
+        session ?: throw IllegalStateException("Camera not ready")
+        val r = Recorders.create(appContext, surface, spec, audio, orientationHint, output.descriptor.fileDescriptor)
+        try {
+            r.start()
+        } catch (e: Exception) {
+            r.release()
+            throw e
+        }
+        recorder = r
+        recording = true
+        startRepeating()
+    }
+
+    /** Stops the recording. False when the file holds no usable video (stopped too soon). */
+    suspend fun stopRecording(): Boolean = withContext(dispatcher) {
+        val r = recorder ?: return@withContext false
+        recording = false
+        recorder = null
+        startRepeating()
+        val ok = try {
+            r.stop()
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Recording stopped without data", e)
+            false
+        } finally {
+            r.release()
+        }
+        ok
+    }
+
     // endregion
 
     // region requests
@@ -319,8 +415,9 @@ class CameraEngine(context: Context) {
         val dev = device ?: return
         val preview = previewSurface ?: return
         try {
-            val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            val b = dev.createCaptureRequest(if (videoSpec != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW)
             b.addTarget(preview)
+            if (recording) recordSurface?.let { b.addTarget(it) }
             apply(b, paramsFlow.value, still = false)
             s.setRepeatingRequest(b.build(), repeatingCallback, handler)
         } catch (e: Exception) {
@@ -354,11 +451,14 @@ class CameraEngine(context: Context) {
             MeteringRectangle(Geometry.meteringRect(camInfo.activeArray, crop, sx, sy), MeteringRectangle.METERING_WEIGHT_MAX - 1)
         }
 
-        // Exposure.
+        // Exposure. In video every frame lasts exactly 1/fps; no exposure may be longer.
+        val video = videoSpec
         if (p.manualExposure && camInfo.manualSensor) {
             var iso = p.iso!!.coerceIn(camInfo.isoRange.lower, camInfo.isoRange.upper)
             var t = p.exposureNs!!.coerceIn(camInfo.exposureRange.lower, camInfo.exposureRange.upper)
-            if (!still && t > PREVIEW_MAX_EXPOSURE_NS) {
+            if (video != null) {
+                t = t.coerceAtMost(video.frameDurationNs)
+            } else if (!still && t > PREVIEW_MAX_EXPOSURE_NS) {
                 // Keep the viewfinder fluid on long exposures: shorter frames, brighter gain.
                 val gain = t.toDouble() / PREVIEW_MAX_EXPOSURE_NS
                 iso = (iso * gain).toInt().coerceAtMost(camInfo.isoRange.upper)
@@ -367,7 +467,7 @@ class CameraEngine(context: Context) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
             b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, t)
-            b.set(CaptureRequest.SENSOR_FRAME_DURATION, t)
+            b.set(CaptureRequest.SENSOR_FRAME_DURATION, video?.frameDurationNs ?: t)
             b.set(CaptureRequest.FLASH_MODE, when {
                 !camInfo.hasFlash -> CameraMetadata.FLASH_MODE_OFF
                 p.flash == FlashMode.TORCH -> CameraMetadata.FLASH_MODE_TORCH
@@ -388,6 +488,11 @@ class CameraEngine(context: Context) {
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
                 p.evIndex.coerceIn(camInfo.evRange.lower, camInfo.evRange.upper))
             b.set(CaptureRequest.CONTROL_AE_LOCK, p.aeAfLocked)
+            if (video != null) {
+                VideoSpec.aeFpsRange(video.fps, camInfo.aeFpsRanges.map { it.lower to it.upper })?.let { (lo, hi) ->
+                    b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(lo, hi))
+                }
+            }
             if (region != null && camInfo.maxAeRegions > 0) {
                 b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
             }
@@ -403,6 +508,8 @@ class CameraEngine(context: Context) {
                 b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
                 b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
             }
+            video != null && camInfo.hasContinuousVideoAf ->
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
             camInfo.hasContinuousAf ->
                 b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             camInfo.manualFocus ->
@@ -427,8 +534,15 @@ class CameraEngine(context: Context) {
             else -> b.set(CaptureRequest.CONTROL_AWB_MODE, awbPresetFor(kelvin))
         }
 
+        // Stabilisation: optical as chosen (off on a tripod), electronic only while filming.
         if (camInfo.hasOis) {
-            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (p.ois) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+        }
+        if (camInfo.hasEis) {
+            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                if (video != null && p.eis) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         }
 
         if (still) {
@@ -508,6 +622,7 @@ class CameraEngine(context: Context) {
     /** Takes one still. Suspends until the sensor read-out and the image buffers are ready. */
     @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun capture(spec: StillSpec): StillFrames = withContext(dispatcher) {
+        if (videoSpec != null) throw IllegalStateException("No stills in a video mode")
         val s = session ?: throw IllegalStateException("Camera not ready")
         val dev = device ?: throw IllegalStateException("Camera not ready")
         val preview = previewSurface ?: throw IllegalStateException("Camera not ready")

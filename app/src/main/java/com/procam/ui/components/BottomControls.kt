@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
  * Shutter: a white ring and disc. Press squishes the disc (fastSpatial). While a timer counts down
  * the disc morphs into a red rounded square (tap again to cancel); during a long exposure an amber
  * arc fills the ring on the exposure's own clock (linear on purpose: it encodes time).
+ * In the video modes the disc is red (record) and becomes the red stop square while recording.
  */
 @Composable
 fun ShutterButton(
@@ -83,6 +84,8 @@ fun ShutterButton(
     exposure: ExposureClock?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    video: Boolean = false,
+    recording: Boolean = false,
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -97,8 +100,8 @@ fun ShutterButton(
         motion.fastSpatial(), label = "disc",
     )
     // Morph 0 = disc, 1 = stop square.
-    val morph by animateFloatAsState(if (countingDown) 1f else 0f, motion.defaultSpatial(), label = "morph")
-    val discColor by animateColorAsState(if (countingDown) ProColors.Signal else ProColors.Label, motion.defaultEffects(), label = "discColor")
+    val morph by animateFloatAsState(if (countingDown || recording) 1f else 0f, motion.defaultSpatial(), label = "morph")
+    val discColor by animateColorAsState(if (countingDown || video) ProColors.Signal else ProColors.Label, motion.defaultEffects(), label = "discColor")
     var progress by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(exposure) {
         progress = 0f
@@ -108,7 +111,14 @@ fun ShutterButton(
             progress = ((SystemClock.uptimeMillis() - clock.startedAt).toFloat() / clock.durationMs).coerceIn(0f, 1f)
         }
     }
-    val description = if (countingDown) stringResource(R.string.cd_cancel_timer) else stringResource(R.string.cd_shutter)
+    val description = stringResource(
+        when {
+            countingDown -> R.string.cd_cancel_timer
+            recording -> R.string.cd_stop_recording
+            video -> R.string.cd_record
+            else -> R.string.cd_shutter
+        },
+    )
     Canvas(
         modifier
             .size(80.dp)
@@ -129,8 +139,10 @@ fun ShutterButton(
                 style = Stroke(ring),
             )
         }
-        // Disc -> rounded square: size shrinks from 64 to 30 dp, corner from round to 8 dp.
-        val discSize = (64.dp.toPx() + (30.dp.toPx() - 64.dp.toPx()) * morph) * discScale
+        // Disc -> rounded square: size shrinks from 64 (58 for the red record disc) to 30 dp,
+        // corner from round to 8 dp.
+        val start = if (video) 58.dp.toPx() else 64.dp.toPx()
+        val discSize = (start + (30.dp.toPx() - start) * morph) * discScale
         val corner = discSize / 2f + (8.dp.toPx() - discSize / 2f) * morph
         drawRoundRect(
             color = discColor,
@@ -143,7 +155,7 @@ fun ShutterButton(
 
 /** Last capture. A new photo pops in from 0.8 (fastSpatial); tapping opens it in the gallery. */
 @Composable
-fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val motion = LocalMotion.current
     val description = stringResource(R.string.cd_last_photo)
     Box(
@@ -152,7 +164,8 @@ fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifi
             .clip(ProShapes.Thumbnail)
             .background(ProColors.Fill)
             .border(1.dp, ProColors.Separator, ProShapes.Thumbnail)
-            .clickable(enabled = thumbnail != null, role = Role.Button, onClick = onClick)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .clickable(enabled = enabled && thumbnail != null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
     ) {
         AnimatedContent(
@@ -180,16 +193,17 @@ fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifi
 
 /** Front/back switch. The glyph turns half a revolution per press (defaultSpatial). */
 @Composable
-fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val motion = LocalMotion.current
     var turns by remember { mutableIntStateOf(0) }
     val rotation by animateFloatAsState(turns * 180f, motion.defaultSpatial(), label = "flip")
     Box(
         modifier
             .size(52.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(CircleShape)
             .background(ProColors.Fill)
-            .clickable(role = Role.Button) {
+            .clickable(enabled = enabled, role = Role.Button) {
                 turns++
                 onClick()
             },
@@ -204,9 +218,9 @@ fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** PHOTO / PRO. A capsule slides under the selected word (fastSpatial). */
+/** PHOTO / PRO / VIDEO / PRO VIDEO. A capsule slides under the selected word (fastSpatial). */
 @Composable
-fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modifier = Modifier) {
+fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val bounds = remember { mutableStateMapOf<CaptureMode, Pair<Float, Float>>() }
@@ -228,6 +242,7 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
     Box(
         modifier
             .height(36.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             // The capsule is read in the draw phase: no recomposition per animation frame.
             .drawBehind {
                 if (w.value > 0f) {
@@ -240,7 +255,7 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
                 }
             },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             CaptureMode.entries.forEach { m ->
                 val selected = m == mode
                 val color by animateColorAsState(if (selected) ProColors.Safelight else ProColors.Label2, motion.defaultEffects(), label = "modeColor")
@@ -249,18 +264,25 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
                         .height(36.dp)
                         .onPlaced { c -> bounds[m] = c.positionInParent().x to c.size.width.toFloat() }
                         .clip(ProShapes.Pill)
-                        .clickable(role = Role.Tab) {
+                        .clickable(enabled = enabled, role = Role.Tab) {
                             if (!selected) {
                                 haptics.perform(Haptic.SEGMENT_TICK)
                                 onMode(m)
                             }
                         }
                         .semantics { this.selected = selected }
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        stringResource(if (m == CaptureMode.PHOTO) R.string.mode_photo else R.string.mode_pro),
+                        stringResource(
+                            when (m) {
+                                CaptureMode.PHOTO -> R.string.mode_photo
+                                CaptureMode.PRO -> R.string.mode_pro
+                                CaptureMode.VIDEO -> R.string.mode_video
+                                CaptureMode.PRO_VIDEO -> R.string.mode_pro_video
+                            },
+                        ),
                         style = ProType.Mode,
                         color = color,
                     )

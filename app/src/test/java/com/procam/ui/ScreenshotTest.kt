@@ -34,6 +34,10 @@ import com.procam.camera.LensOption
 import com.procam.camera.LiveReadout
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.ProControl
+import com.procam.camera.VideoCodec
+import com.procam.camera.VideoResolution
+import com.procam.camera.VideoSpec
+import com.procam.ui.components.RecordingBadge
 import com.procam.gallery.GalleryImages
 import com.procam.gallery.GalleryItem
 import com.procam.gallery.LocalGalleryImages
@@ -74,8 +78,28 @@ class ScreenshotTest {
         evRange = Range(-12, 12), evStep = 1f / 6f, hasFlash = true,
         zoomMin = 0.5f, zoomMax = 10f, usesZoomRatio = true, equivalentFocal = 24f,
         physicalEquivalentFocals = listOf(13f, 24f, 72f), hasOis = true,
+        hasEis = true,
+        videoMaxFps = mapOf(VideoResolution.HD to 60, VideoResolution.FHD to 60, VideoResolution.UHD to 30),
+        videoPreviewSize = Size(1920, 1080),
+        aeFpsRanges = listOf(Range(15, 30), Range(30, 30), Range(60, 60)),
+        hasContinuousVideoAf = true,
         maxAfRegions = 1, maxAeRegions = 1, lensShadingMapAvailable = true,
     )
+
+    /** What a typical phone records: 4K up to 30 fps, H.265 everywhere except 720p60 in H.264 only. */
+    private val videoSupport: Map<VideoResolution, Map<Int, Set<VideoCodec>>> = mapOf(
+        VideoResolution.HD to mapOf(24 to VideoCodec.entries.toSet(), 25 to VideoCodec.entries.toSet(), 30 to VideoCodec.entries.toSet(), 60 to setOf(VideoCodec.H264)),
+        VideoResolution.FHD to mapOf(24 to VideoCodec.entries.toSet(), 25 to VideoCodec.entries.toSet(), 30 to VideoCodec.entries.toSet(), 60 to VideoCodec.entries.toSet()),
+        VideoResolution.UHD to mapOf(24 to VideoCodec.entries.toSet(), 25 to VideoCodec.entries.toSet(), 30 to VideoCodec.entries.toSet()),
+    )
+
+    private fun videoState(mode: CaptureMode, spec: VideoSpec = VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC)) =
+        baseState(mode, CaptureFormat.RAW_JPEG).copy(
+            settings = AppSettings(mode = mode, format = CaptureFormat.RAW_JPEG, video = spec),
+            activeVideo = spec,
+            videoSupport = videoSupport,
+            thumbnail = thumbnail,
+        )
 
     private val lenses = listOf(
         LensOption("0", 0.5f, 0.5f), LensOption("0", 1f, 1f), LensOption("0", 2f, 2f), LensOption("0", 3f, 3f),
@@ -149,7 +173,8 @@ class ScreenshotTest {
             }
             if (state.settings.grid) GridOverlay()
             state.focusPoint?.let { FocusReticle(it.x, it.y, 1, focused = true, locked = false, evFraction = 0f) }
-            if (state.mode == CaptureMode.PRO && state.settings.histogram) {
+            state.recording?.let { RecordingBadge(it, Modifier.align(Alignment.TopCenter).padding(12.dp)) }
+            if (state.mode.pro && state.settings.histogram) {
                 Histogram(stats, Modifier.align(Alignment.TopStart).padding(12.dp))
             }
         }
@@ -159,6 +184,7 @@ class ScreenshotTest {
         state: CameraUiState,
         settingsOpen: Boolean = false,
         menuOpen: Boolean = false,
+        stabilizationOpen: Boolean = false,
     ) {
         compose.setContent {
             ProCamTheme {
@@ -166,6 +192,7 @@ class ScreenshotTest {
                     state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
                     onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(state, it) },
                     initialSettingsOpen = settingsOpen, initialFormatMenuOpen = menuOpen,
+                    initialStabilizationOpen = stabilizationOpen,
                 )
             }
         }
@@ -233,13 +260,22 @@ class ScreenshotTest {
     }
 
     private val galleryItems = List(14) { i ->
-        GalleryItem(
-            key = i.toLong() + 1, name = "PRC_$i",
-            jpeg = Uri.parse("content://procam/$i.jpg"),
-            raw = if (i % 3 == 0) Uri.parse("content://procam/$i.dng") else null,
-            dateTaken = 1_765_000_000_000L - i * 3_600_000L,
-            jpegBytes = 3_400_000, rawBytes = if (i % 3 == 0) 24_100_000 else 0,
-        )
+        if (i == 1 || i == 5) {
+            GalleryItem(
+                key = i.toLong() + 1, name = "PRC_$i", jpeg = null, raw = null,
+                dateTaken = 1_765_000_000_000L - i * 3_600_000L,
+                video = Uri.parse("content://procam/$i.mp4"), videoBytes = 182_000_000,
+                durationMs = if (i == 1) 83_000 else 12_400,
+            )
+        } else {
+            GalleryItem(
+                key = i.toLong() + 1, name = "PRC_$i",
+                jpeg = Uri.parse("content://procam/$i.jpg"),
+                raw = if (i % 3 == 0) Uri.parse("content://procam/$i.dng") else null,
+                dateTaken = 1_765_000_000_000L - i * 3_600_000L,
+                jpegBytes = 3_400_000, rawBytes = if (i % 3 == 0) 24_100_000 else 0,
+            )
+        }
     }
 
     /** Paints a different dusk scene per photo in place of decoded files. */
@@ -417,6 +453,33 @@ class ScreenshotTest {
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/14_focus_peaking.png")
+    }
+
+    @Test fun videoMode() {
+        render(videoState(CaptureMode.VIDEO))
+        compose.onRoot().captureRoboImage("screenshots/15_video.png")
+    }
+
+    @Test fun proVideoRecording() {
+        render(
+            videoState(CaptureMode.PRO_VIDEO).copy(
+                manual = ManualValues(iso = 200, exposureNs = 20_000_000L, focusDiopters = 0.5f),
+                activeControl = ProControl.SHUTTER,
+                recording = RecordingClock(startedAt = android.os.SystemClock.uptimeMillis() - 83_000, audio = true),
+            ),
+        )
+        compose.onRoot().captureRoboImage("screenshots/16_pro_video_recording.png")
+    }
+
+    @Test fun videoFormatMenu() {
+        render(videoState(CaptureMode.VIDEO), menuOpen = true)
+        captureScreenRoboImage("screenshots/17_video_format_menu.png")
+    }
+
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun stabilizationMenuFrench() {
+        render(videoState(CaptureMode.PRO_VIDEO), stabilizationOpen = true)
+        captureScreenRoboImage("screenshots/18_stabilization_fr.png")
     }
 
     @Test fun permission() {

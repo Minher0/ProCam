@@ -9,6 +9,7 @@ import android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILI
 import android.hardware.camera2.CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.media.MediaRecorder
 import android.os.Build
 import android.util.Range
 import android.util.Size
@@ -125,6 +126,16 @@ class LensCatalog(private val manager: CameraManager) {
         val afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.toSet().orEmpty()
         val ois = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.toSet().orEmpty()
         val shading = c.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES)?.toSet().orEmpty()
+        val eis = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.toSet().orEmpty()
+        val fpsRanges = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
+        val maxAeFps = fpsRanges.maxOfOrNull { it.upper } ?: 30
+        val recorderSizes = runCatching { map.getOutputSizes(MediaRecorder::class.java) }.getOrNull().orEmpty()
+        val videoMaxFps = VideoResolution.entries.mapNotNull { r ->
+            val size = recorderSizes.firstOrNull { it.width == r.width && it.height == r.height } ?: return@mapNotNull null
+            val minDuration = runCatching { map.getOutputMinFrameDuration(MediaRecorder::class.java, size) }.getOrDefault(0L)
+            val fps = if (minDuration > 0) (1e9 / minDuration).roundToInt() else 30
+            r to minOf(fps, maxAeFps)
+        }.toMap()
 
         return CameraInfo(
             id = id,
@@ -154,6 +165,11 @@ class LensCatalog(private val manager: CameraManager) {
             equivalentFocal = equivalent,
             physicalEquivalentFocals = physicalFocals,
             hasOis = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in ois,
+            hasEis = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in eis,
+            videoMaxFps = videoMaxFps,
+            videoPreviewSize = choosePreviewSize(map.getOutputSizes(SurfaceTexture::class.java).orEmpty(), 16f / 9f),
+            aeFpsRanges = fpsRanges,
+            hasContinuousVideoAf = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in afModes,
             maxAfRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0,
             maxAeRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0,
             lensShadingMapAvailable = CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON in shading,

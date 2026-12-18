@@ -194,6 +194,64 @@ class ExposureCheckTest {
     }
 }
 
+class VideoTest {
+    private val everything: (VideoCodec, VideoResolution, Int) -> Boolean = { _, _, _ -> true }
+
+    @Test fun modesKnowWhatTheyAre() {
+        assertEquals(listOf(false, true, false, true), CaptureMode.entries.map { it.pro })
+        assertEquals(listOf(false, false, true, true), CaptureMode.entries.map { it.video })
+    }
+
+    @Test fun requestedSpecIsKeptWhenPossible() {
+        val want = VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC)
+        val max = mapOf(VideoResolution.FHD to 60, VideoResolution.UHD to 30)
+        assertEquals(want, VideoSpec.resolve(want, max, everything))
+    }
+
+    @Test fun frameRateStepsDownBeforeResolution() {
+        // 4K60 asked, the sensor does 4K at 30 only: keep 4K, drop to 30.
+        val max = mapOf(VideoResolution.FHD to 60, VideoResolution.UHD to 30)
+        val got = VideoSpec.resolve(VideoSpec(VideoResolution.UHD, 60, VideoCodec.HEVC), max, everything)
+        assertEquals(VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC), got)
+    }
+
+    @Test fun missingSizeFallsToTheNextSmaller() {
+        val max = mapOf(VideoResolution.HD to 30, VideoResolution.FHD to 30)
+        val got = VideoSpec.resolve(VideoSpec(VideoResolution.UHD, 30, VideoCodec.H264), max, everything)
+        assertEquals(VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264), got)
+    }
+
+    @Test fun codecChangesOnlyWhenTheEncoderCannot() {
+        val max = mapOf(VideoResolution.FHD to 30)
+        val noHevc: (VideoCodec, VideoResolution, Int) -> Boolean = { c, _, _ -> c == VideoCodec.H264 }
+        val got = VideoSpec.resolve(VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC), max, noHevc)
+        assertEquals(VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264), got)
+        assertEquals(null, VideoSpec.resolve(VideoSpec(), emptyMap(), everything))
+    }
+
+    @Test fun bitRatesAreSane() {
+        assertEquals(20_000_000, VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264).bitRate)
+        assertEquals(32_500_000, VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC).bitRate)
+        val fhd60 = VideoSpec(VideoResolution.FHD, 60, VideoCodec.H264).bitRate
+        assertTrue(fhd60 in 30_000_000..36_000_000)
+        assertEquals(33_333_333L, VideoSpec(fps = 30).frameDurationNs)
+    }
+
+    @Test fun aeRangePrefersAFixedRate() {
+        val ranges = listOf(15 to 30, 30 to 30, 7 to 60, 60 to 60, 24 to 24)
+        assertEquals(30 to 30, VideoSpec.aeFpsRange(30, ranges))
+        assertEquals(24 to 24, VideoSpec.aeFpsRange(24, ranges))
+        assertEquals(15 to 25, VideoSpec.aeFpsRange(25, listOf(10 to 25, 15 to 25)))
+        assertEquals(null, VideoSpec.aeFpsRange(25, ranges))
+    }
+
+    @Test fun durationsReadLikeACameraCounter() {
+        assertEquals("00:07", Format.duration(7))
+        assertEquals("12:34", Format.duration(754))
+        assertEquals("1:02:03", Format.duration(3723))
+    }
+}
+
 class FocusPeakingTest {
     private fun grey(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
     private val w = 16
@@ -248,5 +306,19 @@ class SteadyIndexTest {
         assertEquals(3, pick(6100, 2))      // well past the midpoint: ISO 6400
         assertEquals(4, pick(8000, 2))      // jumps over several stops at once
         assertEquals(2, pick(5300, 3))      // and back down when clearly lower
+    }
+}
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+class VideoShutterStopsTest {
+    @Test fun videoShutterStopsEndAtOneFrame() {
+        val range = android.util.Range(10_000L, 30_000_000_000L)
+        val photo = Stops.shutter(range)
+        val at30 = Stops.shutter(range, VideoSpec(fps = 30).frameDurationNs)
+        val at60 = Stops.shutter(range, VideoSpec(fps = 60).frameDurationNs)
+        assertTrue(photo.last() > 1_000_000_000L)
+        assertEquals("1/30", Format.shutter(at30.last()))
+        assertEquals("1/60", Format.shutter(at60.last()))
+        assertEquals(photo.first(), at30.first())
     }
 }

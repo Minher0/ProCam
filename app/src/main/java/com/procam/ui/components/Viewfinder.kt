@@ -105,7 +105,12 @@ fun Viewfinder(
     // Small preview copies: thumbnails at capture time.
     DisposableEffect(texture) {
         val tv = texture
-        vm.frameSource = tv?.let { { if (it.isAvailable) it.getBitmap(240, 320) else null } }
+        // At the view's own aspect (3:4 for stills, 9:16 for video), so thumbnails are not squashed.
+        vm.frameSource = tv?.let {
+            {
+                if (it.isAvailable && it.width > 0) it.getBitmap(240, (240f * it.height / it.width).roundToInt().coerceAtLeast(1)) else null
+            }
+        }
         onDispose { vm.frameSource = null }
     }
 
@@ -132,7 +137,7 @@ fun Viewfinder(
     // preview itself, full resolution, no copy. Older versions, or if the shader fails to compile:
     // masks computed several times a second from small copies of the frame.
     val exposureCheck = state.settings.exposureCheck
-    val peaking = state.settings.focusPeaking && state.mode == CaptureMode.PRO &&
+    val peaking = state.settings.focusPeaking && state.mode.pro &&
         state.manual.focusDiopters != null && state.info?.manualFocus == true
     val peakingColor = state.settings.peakingColor
     val density = LocalDensity.current
@@ -271,8 +276,11 @@ fun Viewfinder(
                                 }
                                 Gesture.SWIPE -> {
                                     val vx = tracker.calculateVelocity().x
-                                    if (abs(pan.x) > 56.dp.toPx() || abs(vx) > 500f) {
-                                        val next = if (pan.x < 0) CaptureMode.PRO else CaptureMode.PHOTO
+                                    if ((abs(pan.x) > 56.dp.toPx() || abs(vx) > 500f) && current.recording == null) {
+                                        // Swipe left for the next mode, right for the previous one.
+                                        val modes = CaptureMode.entries
+                                        val i = current.mode.ordinal + if (pan.x < 0) 1 else -1
+                                        val next = modes[i.coerceIn(0, modes.lastIndex)]
                                         if (next != current.mode) {
                                             haptics.perform(Haptic.SEGMENT_TICK)
                                             vm.setMode(next)
@@ -299,7 +307,7 @@ fun Viewfinder(
                         if (gesture == Gesture.NONE && pan.getDistance() > viewConfiguration.touchSlop) {
                             gesture = when {
                                 abs(pan.x) > abs(pan.y) -> Gesture.SWIPE
-                                current.mode == CaptureMode.PHOTO && current.focusPoint != null && evStops.isNotEmpty() -> Gesture.EV
+                                !current.mode.pro && current.focusPoint != null && evStops.isNotEmpty() -> Gesture.EV
                                 else -> Gesture.SWIPE
                             }
                         }
@@ -357,7 +365,7 @@ fun Viewfinder(
         if (state.settings.level) LevelOverlay()
 
         state.focusPoint?.let { p ->
-            val evFraction = if (state.mode == CaptureMode.PHOTO) {
+            val evFraction = if (!state.mode.pro) {
                 val info = state.info
                 if (info != null && info.evRange.upper > 0) state.photoEv.toFloat() / info.evRange.upper else null
             } else null
@@ -375,6 +383,12 @@ fun Viewfinder(
             Modifier.fillMaxSize().padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Recording: red dot and running time, the first thing to check while filming.
+            AnimatedVisibility(state.recording != null, enter = motion.fadeInEffect(), exit = motion.fadeOutEffect()) {
+                var last by remember { mutableStateOf(state.recording) }
+                state.recording?.let { last = it }
+                last?.let { RecordingBadge(it, Modifier.padding(bottom = 8.dp)) }
+            }
             AnimatedVisibility(state.aeAfLocked, enter = motion.popupIn(androidx.compose.ui.graphics.TransformOrigin.Center), exit = motion.fadeOutEffect()) {
                 Box(
                     Modifier
@@ -411,7 +425,7 @@ fun Viewfinder(
             }
         }
         AnimatedVisibility(
-            visible = state.mode == CaptureMode.PRO && state.settings.histogram,
+            visible = state.mode.pro && state.settings.histogram,
             enter = motion.fadeInEffect(),
             exit = motion.fadeOutEffect(),
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp),

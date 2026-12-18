@@ -5,11 +5,15 @@
   <img alt="ProCam" src="branding/svg/procam-horizontal.svg" width="360">
 </picture>
 
-Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise au point, correction d'exposition) et capture **JPEG**, **RAW (DNG)** ou **RAW + JPEG**.
+Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise au point, correction d'exposition), capture **JPEG**, **RAW (DNG)** ou **RAW + JPEG**, et **vidéo** jusqu'en 4K, en automatique ou en **Vidéo Pro**, avec stabilisation **OIS/EIS**.
 
 | Photo | Pro · ISO | Pro · manuel complet | Format |
 |---|---|---|---|
 | ![](app/screenshots/01_photo.png) | ![](app/screenshots/02_pro_iso_dial.png) | ![](app/screenshots/03_pro_manual_shutter.png) | ![](app/screenshots/05_format_menu.png) |
+
+| Vidéo | Vidéo Pro en cours | Format vidéo | Stabilisation |
+|---|---|---|---|
+| ![](app/screenshots/15_video.png) | ![](app/screenshots/16_pro_video_recording.png) | ![](app/screenshots/17_video_format_menu.png) | ![](app/screenshots/18_stabilization_fr.png) |
 
 | Galerie | Visionneuse et infos | Vérification de l'exposition | Focus peaking |
 |---|---|---|---|
@@ -27,15 +31,23 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
   - balance des blancs en **Kelvin** (2000 à 10000 K), calculée à partir des matrices de couleur du capteur (modèle DNG), avec des préréglages sur les appareils qui ne permettent pas le réglage manuel ;
   - mise au point manuelle en mètres (∞ à la distance minimale) ;
   - correction d'exposition par 1/3 IL.
+- **Vidéo** (modes **Vidéo** et **Vidéo Pro**) :
+  - 720p, 1080p ou 4K ; 24, 25, 30 ou 60 i/s ; H.264 ou H.265. Les combinaisons que la caméra ou l'encodeur ne savent pas faire sont grisées, et un choix impossible est ramené au plus proche ;
+  - en Vidéo Pro, les mêmes réglages manuels qu'en photo (ISO, vitesse, balance des blancs, mise au point avec focus peaking), réglables pendant l'enregistrement ; la vitesse s'arrête à 1/cadence (une image ne peut pas durer plus longtemps) ;
+  - cadence constante, mise au point continue adaptée à la vidéo, son stéréo AAC 48 kHz (le micro est demandé à la première ouverture d'un mode vidéo ; sans lui, la vidéo est muette et l'app le dit) ;
+  - l'enregistrement démarre sans couper le viseur (surface d'encodage persistante), compteur rouge en haut de l'image ; changer de mode, de caméra ou de format est bloqué pendant l'enregistrement ;
+  - les vidéos sont dans `DCIM/ProCam` (MP4) et se lisent dans la galerie de l'app.
+- **Stabilisation** (bouton en haut, en Pro et en vidéo) : optique (OIS) à couper sur trépied, électronique (EIS) en vidéo. Chacune n'apparaît que si l'objectif la propose ; le mode Photo garde l'OIS active.
 - **Viseur** : grille des tiers, niveau d'horizon, histogramme RVB avec signal d'écrêtage, **vérification de l'exposition** (zones surexposées rayées de rouge, sous-exposées rayées de bleu, par shader GPU sur Android 13+), **focus peaking** en mise au point manuelle (contours nets colorés en ambre, vert ou magenta), mise au point au toucher, **verrou AE/AF** en appui long, correction d'exposition en glissant verticalement (mode Photo), pincement pour zoomer, balayage pour changer de mode.
 - **Objectifs** : boutons 0.5× / 1× / 2× / 3×… déduits des focales réelles (caméras logiques multi-capteurs ou caméras séparées), caméra avant/arrière.
-- Flash (auto / activé / torche), retardateur 3 s / 10 s (annulable), **boutons de volume = déclencheur**, stabilisation optique activée si disponible.
+- Flash (auto / activé / torche ; torche seule en vidéo), retardateur 3 s / 10 s (annulable, aussi avant une vidéo), **boutons de volume = déclencheur** (et départ/arrêt en vidéo).
 - Poses longues : l'aperçu reste fluide (exposition plafonnée à 1/15 s, gain compensé) ; un arc ambre autour du déclencheur suit la pose.
 - Enregistrement dans `DCIM/ProCam` via MediaStore : pas de permission de stockage. Le JPEG et le DNG sont enregistrés indépendamment ; en cas d'échec, le message donne la cause. Le DNG passe par `DngCreator` d'Android, ou par le générateur DNG de ProCam quand le téléphone ne publie pas toute sa calibration.
 - **Galerie intégrée** (vignette en bas à gauche) :
   - visionneuse plein écran : balayer, zoomer au pincement ou au double toucher, glisser vers le bas pour fermer ;
   - infos de prise de vue, partage, « Ouvrir avec », suppression avec confirmation ;
-  - grille de toutes les photos, avec un repère RAW.
+  - grille de toutes les photos et vidéos, avec un repère RAW et la durée des vidéos ;
+  - lecture des vidéos dans l'app (toucher pour mettre en pause, barre de progression).
 - Déclencheur silencieux : aucun son, seulement un clignement du viseur et une vibration (désactivable).
 - Interface en anglais et en français.
 

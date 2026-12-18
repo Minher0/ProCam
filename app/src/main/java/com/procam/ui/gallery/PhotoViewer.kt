@@ -133,14 +133,26 @@ fun PhotoViewer(
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             val isCurrent = page == pager.currentPage
-            ZoomablePhoto(
-                item = items[page],
-                active = isCurrent,
-                onTap = { chrome = !chrome },
-                onZoomChange = { if (isCurrent) zoomed = it },
-                onDismissProgress = { if (isCurrent) dismissProgress = it },
-                onDismiss = onClose,
-            )
+            val item = items[page]
+            if (item.isVideo) {
+                VideoPage(
+                    item = item,
+                    active = isCurrent,
+                    onTap = { chrome = !chrome },
+                    onZoomChange = { if (isCurrent) zoomed = it },
+                    onDismissProgress = { if (isCurrent) dismissProgress = it },
+                    onDismiss = onClose,
+                )
+            } else {
+                ZoomablePhoto(
+                    item = item,
+                    active = isCurrent,
+                    onTap = { chrome = !chrome },
+                    onZoomChange = { if (isCurrent) zoomed = it },
+                    onDismissProgress = { if (isCurrent) dismissProgress = it },
+                    onDismiss = onClose,
+                )
+            }
         }
 
         val barsVisible = chrome && dismissProgress == 0f
@@ -194,7 +206,13 @@ fun PhotoViewer(
             title = { Text(stringResource(R.string.delete_title), style = ProType.Headline, color = ProColors.Label) },
             text = {
                 Text(
-                    stringResource(if (item.jpeg != null && item.raw != null) R.string.delete_body_both else R.string.delete_body_one),
+                    stringResource(
+                        when {
+                            item.isVideo -> R.string.delete_body_video
+                            item.jpeg != null && item.raw != null -> R.string.delete_body_both
+                            else -> R.string.delete_body_one
+                        },
+                    ),
                     style = ProType.Subhead, color = ProColors.Label2,
                 )
             },
@@ -229,6 +247,7 @@ private fun ViewerTopBar(item: GalleryItem, onClose: () -> Unit, onShowGrid: () 
             Text(formatDate(item.dateTaken), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
             Text(
                 when {
+                    item.isVideo -> stringResource(R.string.label_video)
                     item.jpeg != null && item.raw != null -> "RAW + JPEG"
                     item.raw != null -> "RAW"
                     else -> "JPEG"
@@ -301,7 +320,17 @@ private fun InfoCard(item: GalleryItem, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(10.dp))
                 Text(exposure.joinToString("   "), style = ProType.Value, color = ProColors.Safelight)
             }
-            if (i.width != null && i.height != null) {
+            if (item.isVideo) {
+                val line = listOfNotNull(
+                    if (i.width != null && i.height != null) "${i.width} \u00D7 ${i.height}" else null,
+                    i.frameRate?.let { stringResource(R.string.video_fps_value, it) },
+                    i.durationMs?.let { Format.duration(it / 1000) },
+                )
+                if (line.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(line.joinToString("   "), style = ProType.Value, color = ProColors.Safelight)
+                }
+            } else if (i.width != null && i.height != null) {
                 Spacer(Modifier.height(6.dp))
                 val mp = i.width.toLong() * i.height / 1_000_000.0
                 Text("${i.width} \u00D7 ${i.height} \u00B7 ${"%.1f".format(mp)} MP", style = ProType.Subhead, color = ProColors.Label2)
@@ -314,6 +343,7 @@ private fun InfoCard(item: GalleryItem, modifier: Modifier = Modifier) {
         val files = listOfNotNull(
             item.jpeg?.let { "JPEG \u00B7 ${Formatter.formatShortFileSize(context, item.jpegBytes)}" },
             item.raw?.let { "DNG \u00B7 ${Formatter.formatShortFileSize(context, item.rawBytes)}" },
+            item.video?.let { "MP4 \u00B7 ${Formatter.formatShortFileSize(context, item.videoBytes)}" },
         )
         Spacer(Modifier.height(6.dp))
         Text(files.joinToString("    "), style = ProType.Subhead.copy(fontWeight = FontWeight.Medium), color = ProColors.Label2)
@@ -325,7 +355,7 @@ private fun InfoCard(item: GalleryItem, modifier: Modifier = Modifier) {
  * crossfades to the full decode when it is ready (never a blank frame).
  */
 @Composable
-private fun ZoomablePhoto(
+internal fun ZoomablePhoto(
     item: GalleryItem,
     active: Boolean,
     onTap: () -> Unit,
