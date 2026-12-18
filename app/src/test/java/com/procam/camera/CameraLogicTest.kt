@@ -172,3 +172,24 @@ class SaveErrorTest {
         assertEquals(null, MediaSaver.reason(null))
     }
 }
+
+class ExposureCheckTest {
+    private fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+
+    @Test fun classifiesClippedPixels() {
+        assertEquals(1, ExposureCheck.classify(rgb(255, 255, 255)))
+        assertEquals(1, ExposureCheck.classify(rgb(252, 120, 40)))   // one blown channel is enough
+        assertEquals(-1, ExposureCheck.classify(rgb(4, 5, 6)))
+        assertEquals(0, ExposureCheck.classify(rgb(118, 118, 118)))
+        assertEquals(0, ExposureCheck.classify(rgb(30, 10, 10)))     // dark red keeps detail
+    }
+
+    @Test fun maskColoursOnlyClippedPixels() {
+        val px = intArrayOf(rgb(255, 255, 255), rgb(0, 0, 0), rgb(128, 128, 128))
+        val out = IntArray(3)
+        ExposureCheck.mask(px, out)
+        assertEquals(ExposureCheck.RED, out[0])
+        assertEquals(ExposureCheck.BLUE, out[1])
+        assertEquals(0, out[2])
+    }
+}

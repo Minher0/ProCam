@@ -102,4 +102,6 @@
     <string name="delete_title">Supprimer cette photo ?</string>
     <string name="delete_body_both">Le JPEG et le DNG seront supprimés du téléphone.</string>
     <string name="delete_body_one">Elle sera supprimée du téléphone.</string>
+    <string name="settings_exposure_check">Vérification de l’exposition</string>
+    <string name="settings_exposure_check_detail">Met en surbrillance les zones sous-exposées en bleu et les zones surexposées en rouge pour pouvoir régler correctement l’exposition.</string>
 </resources>

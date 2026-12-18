@@ -1,6 +1,9 @@
 package com.procam.ui.components
 
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.hardware.camera2.CameraMetadata
 import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
@@ -45,6 +48,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.procam.R
 import com.procam.camera.CaptureMode
+import com.procam.camera.ExposureCheck
 import com.procam.camera.FrameAnalyzer
 import com.procam.camera.FrameStats
 import com.procam.camera.LiveReadout
@@ -115,6 +120,47 @@ fun Viewfinder(
                 bmp.getPixels(px, 0, w, 0, 0, w, h)
                 val result = withContext(Dispatchers.Default) { FrameAnalyzer.analyze(px, w, h) }
                 vm.onFrameStats(result)
+            }
+        }
+    }
+
+    // Exposure check. Android 13+: an AGSL shader on the preview itself. Older versions, or if the
+    // shader fails to compile: a mask computed ~8 times a second from a small copy of the frame.
+    val exposureCheck = state.settings.exposureCheck
+    val density = LocalDensity.current
+    val gpuExposureEffect: Any? = remember(density) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                val shader = RuntimeShader(ExposureCheck.AGSL)
+                shader.setFloatUniform("stripe", with(density) { 10.dp.toPx() } * 1.4142f)
+                RenderEffect.createRuntimeShaderEffect(shader, "content")
+            }.getOrNull()
+        } else null
+    }
+    var cpuMask by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(texture, exposureCheck, gpuExposureEffect) {
+        val tv = texture ?: return@LaunchedEffect
+        if (!exposureCheck || gpuExposureEffect != null) {
+            cpuMask = null
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val w = 135
+            val h = 180
+            val frame = createBitmap(w, h)
+            val px = IntArray(w * h)
+            val out = IntArray(w * h)
+            while (isActive) {
+                if (tv.isAvailable && !current.switching) {
+                    tv.getBitmap(frame)
+                    frame.getPixels(px, 0, w, 0, 0, w, h)
+                    val bmp = withContext(Dispatchers.Default) {
+                        ExposureCheck.mask(px, out)
+                        createBitmap(w, h).apply { setPixels(out, 0, w, 0, 0, w, h) }.asImageBitmap()
+                    }
+                    cpuMask = bmp
+                }
+                delay(120)
             }
         }
     }
@@ -235,8 +281,14 @@ fun Viewfinder(
                     texture = this
                 }
             },
+            // GPU exposure check: a shader over the live preview, full resolution, no copy.
+            update = { tv ->
+                val effect = if (exposureCheck) gpuExposureEffect else null
+                if (Build.VERSION.SDK_INT >= 31) tv.setRenderEffect(effect as? RenderEffect)
+            },
             modifier = Modifier.fillMaxSize(),
         )
+        if (exposureCheck && gpuExposureEffect == null) ExposureMask(cpuMask)
 
         AnimatedVisibility(
             visible = state.switching && frozen != null,

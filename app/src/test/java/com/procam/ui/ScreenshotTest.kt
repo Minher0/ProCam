@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
@@ -302,6 +303,56 @@ class ScreenshotTest {
             PhotoViewer(items = galleryItems, startKey = 2, onClose = {}, onShowGrid = {}, onShare = {}, onOpenWith = {}, onDelete = {})
         }
         compose.onRoot().captureRoboImage("screenshots/12_viewer_fr.png")
+    }
+
+    /** A scene with a blown-out sun and a crushed foreground, as the camera would deliver it. */
+    private fun clippedScene(w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint()
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, h * 0.6f, 0xFF3A4E7A.toInt(), 0xFFF6C38A.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        p.shader = null
+        p.color = 0xFFFFFFFF.toInt()
+        c.drawCircle(w * 0.65f, h * 0.42f, w * 0.12f, p)
+        p.color = 0xFFC0392B.toInt()          // a red object: must not look like a warning
+        c.drawRect(w * 0.08f, h * 0.48f, w * 0.3f, h * 0.62f, p)
+        p.color = 0xFF020202.toInt()
+        c.drawRect(0f, h * 0.68f, w.toFloat(), h.toFloat(), p)
+        p.color = 0xFF2A2A2E.toInt()
+        c.drawRect(w * 0.55f, h * 0.72f, w * 0.9f, h * 0.9f, p)
+        return bmp
+    }
+
+    @Test fun exposureCheck() {
+        val scene = clippedScene(135, 180)
+        val px = IntArray(135 * 180).also { scene.getPixels(it, 0, 135, 0, 0, 135, 180) }
+        val out = IntArray(px.size)
+        com.procam.camera.ExposureCheck.mask(px, out)
+        val mask = Bitmap.createBitmap(135, 180, Bitmap.Config.ARGB_8888).apply { setPixels(out, 0, 135, 0, 0, 135, 180) }
+        val state = baseState(CaptureMode.PRO, CaptureFormat.RAW_JPEG).copy(settings = AppSettings(mode = CaptureMode.PRO, format = CaptureFormat.RAW_JPEG, exposureCheck = true))
+        compose.setContent {
+            ProCamTheme {
+                CameraScreenContent(
+                    state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
+                    onOpenLastPhoto = { _ -> },
+                    viewfinder = { modifier ->
+                        Box(modifier.clipToBounds()) {
+                            androidx.compose.foundation.Image(
+                                scene.asImageBitmap(), null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            com.procam.ui.components.ExposureMask(mask.asImageBitmap())
+                            GridOverlay()
+                        }
+                    },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/13_exposure_check.png")
     }
 
     @Test fun permission() {

@@ -242,3 +242,35 @@ fun Histogram(stats: FrameStats?, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * Exposure check drawn from a low-resolution mask (CPU fallback): the red/blue mask is scaled up
+ * and cut into the same diagonal stripes as the GPU version, so a red or blue object in the scene
+ * is never mistaken for a warning.
+ */
+@Composable
+fun ExposureMask(mask: androidx.compose.ui.graphics.ImageBitmap?, modifier: Modifier = Modifier) {
+    val m = mask ?: return
+    Canvas(
+        modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+    ) {
+        drawImage(
+            m,
+            dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+        )
+        val stripe = 10.dp.toPx()
+        drawRect(
+            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                0f to Color.Black, 0.5f to Color.Black, 0.5f to Color.Transparent, 1f to Color.Transparent,
+                start = Offset.Zero,
+                // Same 10 dp period across the stripes as the GPU shader.
+                end = Offset(stripe * 0.7071f, stripe * 0.7071f),
+                tileMode = androidx.compose.ui.graphics.TileMode.Repeated,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+}

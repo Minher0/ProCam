@@ -74,6 +74,10 @@ fun SettingsSheet(
                 ToggleRow(stringResource(R.string.settings_histogram), stringResource(R.string.settings_histogram_detail), settings.histogram) {
                     onChange(settings.copy(histogram = it))
                 }
+                Divider()
+                ToggleRow(stringResource(R.string.settings_exposure_check), stringResource(R.string.settings_exposure_check_detail), settings.exposureCheck) {
+                    onChange(settings.copy(exposureCheck = it))
+                }
             }
 
             Section(stringResource(R.string.settings_capture)) {

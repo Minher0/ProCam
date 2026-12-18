@@ -6,9 +6,9 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
 |---|---|---|---|
 | ![](app/screenshots/01_photo.png) | ![](app/screenshots/02_pro_iso_dial.png) | ![](app/screenshots/03_pro_manual_shutter.png) | ![](app/screenshots/05_format_menu.png) |
 
-| Galerie | Visionneuse et infos |
-|---|---|
-| ![](app/screenshots/09_gallery_grid.png) | ![](app/screenshots/11_viewer_info.png) |
+| Galerie | Visionneuse et infos | Vérification de l'exposition |
+|---|---|---|
+| ![](app/screenshots/09_gallery_grid.png) | ![](app/screenshots/11_viewer_info.png) | ![](app/screenshots/13_exposure_check.png) |
 
 *Captures générées par `ScreenshotTest` (Robolectric) ; des images peintes remplacent le flux caméra et les photos.*
 
@@ -22,7 +22,7 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
   - balance des blancs en **Kelvin** (2000 à 10000 K), calculée à partir des matrices de couleur du capteur (modèle DNG), avec des préréglages sur les appareils qui ne permettent pas le réglage manuel ;
   - mise au point manuelle en mètres (∞ à la distance minimale) ;
   - correction d'exposition par 1/3 IL.
-- **Viseur** : grille des tiers, niveau d'horizon, histogramme RVB avec signal d'écrêtage, mise au point au toucher, **verrou AE/AF** en appui long, correction d'exposition en glissant verticalement (mode Photo), pincement pour zoomer, balayage pour changer de mode.
+- **Viseur** : grille des tiers, niveau d'horizon, histogramme RVB avec signal d'écrêtage, **vérification de l'exposition** (zones surexposées rayées de rouge, sous-exposées rayées de bleu, par shader GPU sur Android 13+), mise au point au toucher, **verrou AE/AF** en appui long, correction d'exposition en glissant verticalement (mode Photo), pincement pour zoomer, balayage pour changer de mode.
 - **Objectifs** : boutons 0.5× / 1× / 2× / 3×… déduits des focales réelles (caméras logiques multi-capteurs ou caméras séparées), caméra avant/arrière.
 - Flash (auto / activé / torche), retardateur 3 s / 10 s (annulable), **boutons de volume = déclencheur**, stabilisation optique activée si disponible.
 - Poses longues : l'aperçu reste fluide (exposition plafonnée à 1/15 s, gain compensé) ; un arc ambre autour du déclencheur suit la pose.
