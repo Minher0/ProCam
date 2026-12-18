@@ -82,14 +82,15 @@ import kotlinx.coroutines.flow.collectLatest
  *   [                                      ]
  *   [        viewfinder 3:4                ]   grid, level, focus, histogram
  *   [                                      ]
- *   [  ---|---|---|-- dial --|---|---|---  ]   only while a Pro value is selected
- *   [         .5   (1x)   2   3            ]   lens pills (hidden under the dial)
- *   [   EV   ISO   SPEED   WB   FOCUS      ]   Pro bar
- *   [            PHOTO   PRO               ]
- *   [   [thumb]    ( O )     [flip]        ]
+ *   [  ---|---|---|-- dial --|---|---|---  ]   floating over the image, only while a Pro value is set
+ *   [         .5   (1x)   2   3            ]   lens pills, floating (hidden under the dial)
+ *   [   EV   ISO   SPEED   WB   FOCUS      ]   Pro bar        \
+ *   [     PHOTO   PRO   VIDEO   PRO VIDEO  ]                   > on black, below the image
+ *   [   [thumb]    ( O )     [flip]        ]                  /
  *
- * Controls live on black outside the image wherever the screen allows; where the bottom panel
- * overlaps the image, a gradient scrim keeps them legible.
+ * The viewfinder fits whole between the top bar and the controls (smaller than the screen width
+ * when it must, as a 9:16 video frame does): no permanent control or scrim covers what is recorded.
+ * Only the small lens capsule, and the dial while it is in use, float over its bottom edge.
  */
 @Composable
 fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel) {
@@ -230,77 +231,85 @@ fun CameraScreenContent(
                     initialStabilizationOpen = initialStabilizationOpen,
                     modifier = Modifier.statusBarsPadding(),
                 )
-                // 3:4 for stills, 9:16 for video.
+                val pro = state.mode.pro
+                val recording = state.recording != null
+                // 3:4 for stills, 9:16 for video. The viewfinder fits whole in the space between the
+                // top bar and the controls: nothing permanent covers the frame being recorded.
                 val ratio = state.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     viewfinder(Modifier.aspectRatio(ratio))
-                }
-            }
-
-            Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.2f to ProColors.Black.copy(alpha = 0.55f),
-                            0.45f to ProColors.Black,
-                        ),
-                    )
-                    .navigationBarsPadding()
-                    .padding(top = 28.dp, bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val pro = state.mode.pro
-                val recording = state.recording != null
-                Column(Modifier.widthIn(max = 600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                        lastActive?.let { ProDialPanel(it, Modifier.padding(bottom = 4.dp)) }
-                    }
-                    AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
-                        LensPills(
-                            lenses = state.lenses,
-                            magnification = state.magnification,
-                            onSelect = actions::selectLens,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
-                    }
-                    AnimatedVisibility(pro, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                        ProBar(models, state.activeControl, actions::setActiveControl, Modifier.padding(bottom = 4.dp))
-                    }
-                    ModeSwitch(state.mode, actions::setMode, Modifier.padding(vertical = 6.dp), enabled = !recording)
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 28.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Floating over the bottom of the image: the lens buttons on their own small
+                    // capsule, or the dial while a Pro value is being set (scrim only behind it).
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).widthIn(max = 600.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        ThumbnailButton(
-                            thumbnail = latestPhoto,
-                            onClick = {
-                                // The viewer grows out of the thumbnail.
-                                val c = thumbBounds.center
-                                onOpenLastPhoto(TransformOrigin(c.x / rootSize.width, c.y / rootSize.height))
-                            },
-                            modifier = Modifier
-                                .onGloballyPositioned { thumbBounds = it.boundsInRoot() }
-                                .graphicsLayer { rotationZ = iconRotation.value },
-                            enabled = !recording,
-                        )
-                        ShutterButton(
-                            capturing = state.capturing,
-                            countingDown = state.countdown != null,
-                            exposure = state.exposure,
-                            onClick = actions::onShutter,
-                            video = state.mode.video,
-                            recording = recording,
-                        )
-                        FlipButton(
-                            onClick = actions::flipCamera,
-                            modifier = Modifier.graphicsLayer { rotationZ = iconRotation.value },
-                            enabled = !recording,
-                        )
+                        AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                            lastActive?.let {
+                                ProDialPanel(
+                                    it,
+                                    Modifier
+                                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to ProColors.Black.copy(alpha = 0.6f)))
+                                        .padding(top = 12.dp, bottom = 4.dp),
+                                )
+                            }
+                        }
+                        AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
+                            LensPills(
+                                lenses = state.lenses,
+                                magnification = state.magnification,
+                                onSelect = actions::selectLens,
+                                modifier = Modifier.padding(bottom = 10.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(ProColors.Black)
+                        .navigationBarsPadding()
+                        .padding(top = 4.dp, bottom = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(Modifier.widthIn(max = 600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        AnimatedVisibility(pro, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                            ProBar(models, state.activeControl, actions::setActiveControl, Modifier.padding(bottom = 4.dp))
+                        }
+                        ModeSwitch(state.mode, actions::setMode, Modifier.padding(vertical = 6.dp), enabled = !recording)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ThumbnailButton(
+                                thumbnail = latestPhoto,
+                                onClick = {
+                                    // The viewer grows out of the thumbnail.
+                                    val c = thumbBounds.center
+                                    onOpenLastPhoto(TransformOrigin(c.x / rootSize.width, c.y / rootSize.height))
+                                },
+                                modifier = Modifier
+                                    .onGloballyPositioned { thumbBounds = it.boundsInRoot() }
+                                    .graphicsLayer { rotationZ = iconRotation.value },
+                                enabled = !recording,
+                            )
+                            ShutterButton(
+                                capturing = state.capturing,
+                                countingDown = state.countdown != null,
+                                exposure = state.exposure,
+                                onClick = actions::onShutter,
+                                video = state.mode.video,
+                                recording = recording,
+                            )
+                            FlipButton(
+                                onClick = actions::flipCamera,
+                                modifier = Modifier.graphicsLayer { rotationZ = iconRotation.value },
+                                enabled = !recording,
+                            )
+                        }
                     }
                 }
             }
