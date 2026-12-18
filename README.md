@@ -55,7 +55,7 @@ Tout se fait sur `main` :
 2. Écrire les notes dans `.github/release-notes/vX.Y.Z.md`.
 3. Pousser sur `main`. Le workflow *Release* voit la nouvelle version, compile l'APK et publie la release `vX.Y.Z` avec l'APK. Un push sans changement de version ne publie rien.
 
-Les releases sont signées avec la clé fixe de ProCam, pour que chaque version s'installe par-dessus la précédente. Le workflow lit la clé dans quatre secrets du dépôt (*Settings › Secrets and variables › Actions*) : `PROCAM_KEYSTORE_BASE64`, `PROCAM_KEYSTORE_PASSWORD`, `PROCAM_KEY_ALIAS` et `PROCAM_KEY_PASSWORD`. Sans eux, il refuse de publier : une release signée avec une autre clé ne pourrait pas mettre l'app à jour. La clé n'est jamais versionnée dans le dépôt.
+Les releases sont signées avec la clé fixe de ProCam, pour que chaque version s'installe par-dessus la précédente. Le workflow lit la clé dans trois secrets du dépôt (*Settings › Secrets and variables › Actions*) : `PROCAM_KEYSTORE_BASE64`, `PROCAM_KEYSTORE_PASSWORD` et `PROCAM_KEY_ALIAS` (le keystore PKCS12 protège sa clé avec le mot de passe du keystore). Sans eux, il refuse de publier : une release signée avec une autre clé ne pourrait pas mettre l'app à jour. La clé n'est jamais versionnée dans le dépôt.
 
 ## Compiler
 

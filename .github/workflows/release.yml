@@ -65,7 +65,6 @@ jobs:
         env:
           PROCAM_KEYSTORE_PASSWORD: ${{ secrets.PROCAM_KEYSTORE_PASSWORD }}
           PROCAM_KEY_ALIAS: ${{ secrets.PROCAM_KEY_ALIAS }}
-          PROCAM_KEY_PASSWORD: ${{ secrets.PROCAM_KEY_PASSWORD }}
         run: |
           ./gradlew assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "ProCam-${{ steps.version.outputs.version }}.apk"

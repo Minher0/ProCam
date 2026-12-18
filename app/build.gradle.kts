@@ -22,8 +22,9 @@ android {
             create("release") {
                 storeFile = file(path)
                 storePassword = System.getenv("PROCAM_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("PROCAM_KEY_ALIAS")
-                keyPassword = System.getenv("PROCAM_KEY_PASSWORD")
+                keyAlias = System.getenv("PROCAM_KEY_ALIAS")?.trim()
+                // A PKCS12 keystore protects its key with the store password, so reuse it.
+                keyPassword = System.getenv("PROCAM_KEYSTORE_PASSWORD")
             }
         }
     }
