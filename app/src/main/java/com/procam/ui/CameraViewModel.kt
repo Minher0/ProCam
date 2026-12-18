@@ -35,6 +35,7 @@ import com.procam.camera.AspectRatio
 import com.procam.camera.VideoSpec
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +179,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private var pendingVideo: PendingVideo? = null
     private var recordingThumb: Thumbnail? = null
     private val store = SettingsStore(app)
+    /**
+     * Video sizes / rates / codecs per camera. Declared before [_state]: building the initial state
+     * reads it, and Kotlin initialises properties in order (1.6.0 crashed at launch in video mode).
+     */
+    private val supportCache = HashMap<String, Map<VideoSize, Map<Int, Set<VideoCodec>>>>()
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -239,10 +245,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             lenses = runCatching { catalog.lensOptions(front) }.getOrDefault(emptyList()),
             settings = store.load(),
         )
-        return withVideo(s)
+        // Never let capability probing stop the app from starting: video falls back to 1080p30.
+        return runCatching { withVideo(s) }.getOrElse { e ->
+            Log.e(TAG, "Video capabilities unavailable", e)
+            s.copy(activeVideo = if (s.mode.video) VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264) else null)
+        }
     }
-
-    private val supportCache = HashMap<String, Map<VideoSize, Map<Int, Set<VideoCodec>>>>()
 
     /**
      * Every size / frame rate / codec this camera and the phone's encoders can record. A rate the
@@ -782,6 +790,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     companion object {
+        private const val TAG = "ProCamVM"
         /** Longest shutter speed the priority meter picks on its own: 1/4 s. */
         private const val MAX_AUTO_SHUTTER_NS = 250_000_000L
         private const val METER_DEADBAND_EV = 0.12f
