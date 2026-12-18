@@ -49,6 +49,7 @@ fun SettingsSheet(
     settings: AppSettings,
     onChange: (AppSettings) -> Unit,
     onDismiss: () -> Unit,
+    shutterSoundForced: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -101,7 +102,14 @@ fun SettingsSheet(
                     }
                 }
                 Divider()
-                ToggleRow(stringResource(R.string.settings_sound), null, settings.shutterSound) { onChange(settings.copy(shutterSound = it)) }
+                if (shutterSoundForced) {
+                    // Required by law in this region: say so instead of offering a switch that does nothing.
+                    ToggleRow(stringResource(R.string.settings_sound), stringResource(R.string.settings_sound_forced), true, enabled = false) {}
+                } else {
+                    ToggleRow(stringResource(R.string.settings_sound), stringResource(R.string.settings_sound_detail), settings.shutterSound) {
+                        onChange(settings.copy(shutterSound = it))
+                    }
+                }
             }
 
             Section(stringResource(R.string.settings_feedback)) {
@@ -139,7 +147,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 private fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = ProColors.Separator)
 
 @Composable
-private fun ToggleRow(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun ToggleRow(title: String, detail: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val haptics = LocalHaptics.current
     val toggle = { v: Boolean ->
         haptics.perform(if (v) Haptic.TOGGLE_ON else Haptic.TOGGLE_OFF)
@@ -149,7 +157,7 @@ private fun ToggleRow(title: String, detail: String?, checked: Boolean, onChange
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable(role = Role.Switch) { toggle(!checked) }
+            .clickable(enabled = enabled, role = Role.Switch) { toggle(!checked) }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -162,6 +170,7 @@ private fun ToggleRow(title: String, detail: String?, checked: Boolean, onChange
             Switch(
                 checked = checked,
                 onCheckedChange = null,
+                enabled = enabled,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = ProColors.Black,
                     checkedTrackColor = ProColors.Safelight,

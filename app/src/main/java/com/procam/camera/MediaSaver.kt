@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -58,9 +59,7 @@ class MediaSaver(context: Context) {
             var rawError: Throwable? = null
             frames.raw?.let { image ->
                 try {
-                    // Render the DNG in memory first: a failure then leaves no half-written file.
-                    val dng = renderDng(frames, image, rotation)
-                    rawUri = insert("$name.dng", MIME_DNG, takenAt) { out -> dng.writeTo(out) }
+                    rawUri = saveDng(frames, image, rotation, takenAt, "$name.dng")
                 } catch (e: Exception) {
                     Log.e(TAG, "DNG save failed", e)
                     rawError = e
@@ -79,26 +78,34 @@ class MediaSaver(context: Context) {
     }
 
     /**
-     * On a logical multi-camera the RAW frame comes from one physical sensor, so DngCreator needs
-     * that sensor's characteristics (size, colour matrices). Try them first, then the logical ones.
+     * Android's DngCreator first (it knows every vendor tag), on the physical sensor's
+     * characteristics then the logical camera's. Some phones omit calibration metadata that
+     * DngCreator insists on; ProCam then writes the DNG itself ([DngWriter]).
      */
-    private fun renderDng(frames: StillFrames, image: Image, rotation: Int): ByteArrayOutputStream {
+    private fun saveDng(frames: StillFrames, image: Image, rotation: Int, takenAt: Long, displayName: String): Uri {
         val candidates = listOfNotNull(frames.physicalCharacteristics, frames.characteristics).distinct()
-        var last: Exception? = null
         for (chars in candidates) {
             try {
+                // Rendered in memory so that a refusal leaves no half-written file.
                 val out = ByteArrayOutputStream(image.width * image.height * 2 + 512 * 1024)
                 DngCreator(chars, frames.result).use { dng ->
                     dng.setOrientation(Geometry.exifOrientation(rotation))
                     dng.writeImage(out, image)
                 }
-                return out
-            } catch (e: Exception) {
-                Log.w(TAG, "DngCreator failed with ${if (chars === frames.physicalCharacteristics) "physical" else "logical"} characteristics", e)
-                last = e
+                return insert(displayName, MIME_DNG, takenAt) { stream -> out.writeTo(stream) }
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "DngCreator refused this camera, falling back to ProCam's writer", e)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "DngCreator failed, falling back to ProCam's writer", e)
             }
         }
-        throw last ?: IllegalStateException("No camera characteristics for the DNG")
+        val data = DngFromCamera.build(image, frames.physicalCharacteristics ?: frames.characteristics, frames.result, rotation, takenAt)
+        return insert(displayName, MIME_DNG, takenAt) { stream ->
+            BufferedOutputStream(stream, 1 shl 20).let { buffered ->
+                DngWriter.write(data, buffered)
+                buffered.flush()
+            }
+        }
     }
 
     private fun insert(displayName: String, mime: String, takenAt: Long, write: (OutputStream) -> Unit): Uri {

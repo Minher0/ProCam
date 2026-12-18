@@ -48,17 +48,18 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
         if: steps.version.outputs.exists == 'false'
-      - name: Restore signing key (optional)
+      - name: Restore signing key
         if: steps.version.outputs.exists == 'false'
         env:
           KEYSTORE_BASE64: ${{ secrets.PROCAM_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/procam.jks"
-            echo "PROCAM_KEYSTORE=$RUNNER_TEMP/procam.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No PROCAM_KEYSTORE_BASE64 secret: the APK is signed with a throwaway debug key."
+          # A release signed with any other key could not update the installed app: refuse it.
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Missing PROCAM_KEYSTORE_BASE64 secret. Add the signing secrets, then re-run this workflow."
+            exit 1
           fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/procam.jks"
+          echo "PROCAM_KEYSTORE=$RUNNER_TEMP/procam.jks" >> "$GITHUB_ENV"
       - name: Build release APK
         if: steps.version.outputs.exists == 'false'
         env:

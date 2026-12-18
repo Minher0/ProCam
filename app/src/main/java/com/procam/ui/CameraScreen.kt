@@ -136,6 +136,7 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel) {
                 orientation = orientation,
                 actions = vm,
                 latestPhoto = photo,
+                shutterSoundForced = vm.shutterSoundForced,
                 onOpenLastPhoto = { origin ->
                     val first = items?.firstOrNull() ?: return@CameraScreenContent
                     route = GalleryRoute(viewerKey = first.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY)
@@ -172,6 +173,7 @@ fun CameraScreenContent(
     latestPhoto: Thumbnail? = state.thumbnail,
     initialSettingsOpen: Boolean = false,
     initialFormatMenuOpen: Boolean = false,
+    shutterSoundForced: Boolean = false,
 ) {
     val motion = LocalMotion.current
     val haptics = rememberHaptics(state.settings.haptics)
@@ -286,6 +288,7 @@ fun CameraScreenContent(
                 settings = state.settings,
                 onChange = { next -> actions.updateSettings { next } },
                 onDismiss = { settingsOpen = false },
+                shutterSoundForced = shutterSoundForced,
             )
         }
     }

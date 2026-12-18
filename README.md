@@ -26,7 +26,7 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
 - **Objectifs** : boutons 0.5× / 1× / 2× / 3×… déduits des focales réelles (caméras logiques multi-capteurs ou caméras séparées), caméra avant/arrière.
 - Flash (auto / activé / torche), retardateur 3 s / 10 s (annulable), **boutons de volume = déclencheur**, stabilisation optique activée si disponible.
 - Poses longues : l'aperçu reste fluide (exposition plafonnée à 1/15 s, gain compensé) ; un arc ambre autour du déclencheur suit la pose.
-- Enregistrement dans `DCIM/ProCam` via MediaStore : pas de permission de stockage. Le JPEG et le DNG sont enregistrés indépendamment ; en cas d'échec, le message donne la cause.
+- Enregistrement dans `DCIM/ProCam` via MediaStore : pas de permission de stockage. Le JPEG et le DNG sont enregistrés indépendamment ; en cas d'échec, le message donne la cause. Le DNG passe par `DngCreator` d'Android, ou par le générateur DNG de ProCam quand le téléphone ne publie pas toute sa calibration.
 - **Galerie intégrée** (vignette en bas à gauche) :
   - visionneuse plein écran : balayer, zoomer au pincement ou au double toucher, glisser vers le bas pour fermer ;
   - infos de prise de vue, partage, « Ouvrir avec », suppression avec confirmation ;
@@ -55,7 +55,7 @@ Tout se fait sur `main` :
 2. Écrire les notes dans `.github/release-notes/vX.Y.Z.md`.
 3. Pousser sur `main`. Le workflow *Release* voit la nouvelle version, compile l'APK et publie la release `vX.Y.Z` avec l'APK. Un push sans changement de version ne publie rien.
 
-Pour que chaque version se mette à jour par-dessus la précédente, l'APK doit toujours être signé avec la même clé. Ajoutez ces secrets dans le dépôt (*Settings › Secrets and variables › Actions*) : `PROCAM_KEYSTORE_BASE64` (le keystore encodé en base64), `PROCAM_KEYSTORE_PASSWORD`, `PROCAM_KEY_ALIAS`, `PROCAM_KEY_PASSWORD`. Sans eux, chaque version est signée avec une clé jetable et il faut désinstaller avant de mettre à jour.
+Les releases sont signées avec la clé fixe de ProCam, pour que chaque version s'installe par-dessus la précédente. Le workflow lit la clé dans quatre secrets du dépôt (*Settings › Secrets and variables › Actions*) : `PROCAM_KEYSTORE_BASE64`, `PROCAM_KEYSTORE_PASSWORD`, `PROCAM_KEY_ALIAS` et `PROCAM_KEY_PASSWORD`. Sans eux, il refuse de publier : une release signée avec une autre clé ne pourrait pas mettre l'app à jour. La clé n'est jamais versionnée dans le dépôt.
 
 ## Compiler
 

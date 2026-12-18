@@ -3,8 +3,6 @@ package com.procam.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
-import android.media.AudioManager
-import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -25,6 +23,7 @@ import com.procam.camera.MediaSaver
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.ProControl
 import com.procam.camera.RequestParams
+import com.procam.camera.ShutterSound
 import com.procam.camera.StillSpec
 import com.procam.camera.TimerDelay
 import kotlinx.coroutines.CancellationException
@@ -131,8 +130,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private val engine = CameraEngine(app)
     private val saver = MediaSaver(app)
     private val store = SettingsStore(app)
-    private val sound = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
-    private val audio = app.getSystemService(AudioManager::class.java)
+    private val sound = ShutterSound(app)
+
+    /** True where the law makes the shutter sound mandatory: the setting cannot turn it off. */
+    val shutterSoundForced: Boolean get() = sound.forced
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -499,7 +500,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             capturing = true,
             exposure = if (exposureMs >= 500) ExposureClock(SystemClock.uptimeMillis(), exposureMs) else null,
         )
-        if (shouldPlayShutterSound(s.settings.shutterSound)) sound.play(MediaActionSound.SHUTTER_CLICK)
+        sound.play(s.settings.shutterSound)
         _shutterEvents.tryEmit(SystemClock.uptimeMillis())
 
         viewModelScope.launch {
@@ -542,15 +543,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             saved.rawError != null -> showMessage(R.string.msg_raw_save_failed, MediaSaver.reason(saved.rawError))
             else -> showMessage(R.string.msg_jpeg_save_failed, MediaSaver.reason(saved.jpegError))
         }
-    }
-
-    /**
-     * Silent and vibrate modes mute the shutter, except where the law requires the sound (the
-     * system reports it through mustPlayShutterSound).
-     */
-    private fun shouldPlayShutterSound(enabled: Boolean): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 && MediaActionSound.mustPlayShutterSound()) return true
-        return enabled && audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL
     }
 
     override fun notify(@StringRes text: Int) = showMessage(text)
