@@ -3,8 +3,12 @@
     <string name="msg_raw_unavailable">Le RAW n’est pas disponible sur cet objectif. Enregistrement en JPEG.</string>
     <string name="msg_camera_unavailable">La caméra est utilisée par une autre app.</string>
     <string name="msg_capture_failed">La photo n’a pas pu être prise. Réessayez.</string>
-    <string name="msg_save_failed">La photo n’a pas pu être enregistrée. Vérifiez l’espace libre.</string>
-    <string name="msg_no_gallery">Aucune app ne peut ouvrir les photos. Elles sont dans DCIM/ProCam.</string>
+    <string name="msg_save_failed">La photo n’a pas été enregistrée.</string>
+    <string name="msg_save_no_space">La photo n’a pas été enregistrée : le stockage du téléphone est plein.</string>
+    <string name="msg_raw_save_failed">JPEG enregistré. Le DNG n’a pas pu être enregistré.</string>
+    <string name="msg_jpeg_save_failed">DNG enregistré. Le JPEG n’a pas pu être enregistré.</string>
+    <string name="msg_delete_failed">La photo n’a pas pu être supprimée.</string>
+    <string name="msg_no_app">Aucune app du téléphone ne permet de le faire.</string>
 
     <string name="pro_ev">EV</string>
     <string name="pro_meter">MESURE</string>
@@ -75,4 +79,28 @@
     <string name="perm_denied_body">L’accès à la caméra est désactivé pour ProCam. Activez-le dans Réglages › Autorisations › Appareil photo.</string>
     <string name="perm_allow">Autoriser la caméra</string>
     <string name="perm_open_settings">Ouvrir les réglages</string>
+
+    <string name="gallery_title">Photos</string>
+    <plurals name="gallery_count">
+        <item quantity="one">%d photo</item>
+        <item quantity="many">%d photos</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <string name="gallery_empty_title">Aucune photo pour l’instant</string>
+    <string name="gallery_empty_body">Les photos prises avec ProCam apparaissent ici.</string>
+    <string name="gallery_take_photo">Prendre une photo</string>
+    <string name="gallery_access_body">Les photos d’une installation précédente de ProCam apparaissent ici si vous autorisez l’accès à vos photos.</string>
+    <string name="gallery_access_allow">Autoriser l’accès</string>
+    <string name="cd_back_to_camera">Retour à l’appareil photo</string>
+    <string name="cd_photo">Photo, %1$s</string>
+    <string name="cd_close">Fermer</string>
+    <string name="cd_all_photos">Toutes les photos</string>
+    <string name="action_share">Partager</string>
+    <string name="action_info">Infos</string>
+    <string name="action_open_with">Ouvrir avec</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="delete_title">Supprimer cette photo ?</string>
+    <string name="delete_body_both">Le JPEG et le DNG seront supprimés du téléphone.</string>
+    <string name="delete_body_one">Elle sera supprimée du téléphone.</string>
 </resources>

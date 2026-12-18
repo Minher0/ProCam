@@ -6,7 +6,11 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
 |---|---|---|---|
 | ![](app/screenshots/01_photo.png) | ![](app/screenshots/02_pro_iso_dial.png) | ![](app/screenshots/03_pro_manual_shutter.png) | ![](app/screenshots/05_format_menu.png) |
 
-*Captures générées par `ScreenshotTest` (Robolectric) ; le paysage remplace le flux caméra.*
+| Galerie | Visionneuse et infos |
+|---|---|
+| ![](app/screenshots/09_gallery_grid.png) | ![](app/screenshots/11_viewer_info.png) |
+
+*Captures générées par `ScreenshotTest` (Robolectric) ; des images peintes remplacent le flux caméra et les photos.*
 
 ## Fonctions
 
@@ -22,7 +26,12 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
 - **Objectifs** : boutons 0.5× / 1× / 2× / 3×… déduits des focales réelles (caméras logiques multi-capteurs ou caméras séparées), caméra avant/arrière.
 - Flash (auto / activé / torche), retardateur 3 s / 10 s (annulable), **boutons de volume = déclencheur**, stabilisation optique activée si disponible.
 - Poses longues : l'aperçu reste fluide (exposition plafonnée à 1/15 s, gain compensé) ; un arc ambre autour du déclencheur suit la pose.
-- Enregistrement dans `DCIM/ProCam` via MediaStore : pas de permission de stockage.
+- Enregistrement dans `DCIM/ProCam` via MediaStore : pas de permission de stockage. Le JPEG et le DNG sont enregistrés indépendamment ; en cas d'échec, le message donne la cause.
+- **Galerie intégrée** (vignette en bas à gauche) :
+  - visionneuse plein écran : balayer, zoomer au pincement ou au double toucher, glisser vers le bas pour fermer ;
+  - infos de prise de vue, partage, « Ouvrir avec », suppression avec confirmation ;
+  - grille de toutes les photos, avec un repère RAW.
+- Pas de son de déclencheur en mode silencieux ou vibreur (sauf obligation légale du pays).
 - Interface en anglais et en français.
 
 ## Design

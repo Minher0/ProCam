@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
@@ -292,15 +293,18 @@ fun Viewfinder(
                 label = "message",
             ) { msg ->
                 if (msg != null) {
-                    Text(
-                        stringResource(msg.text),
-                        style = ProType.Footnote,
-                        color = ProColors.Label,
-                        modifier = Modifier
+                    Column(
+                        Modifier
                             .padding(top = 8.dp)
-                            .background(ProColors.Scrim, ProShapes.Pill)
+                            .background(ProColors.Black.copy(alpha = 0.7f), ProShapes.Card)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(stringResource(msg.text), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
+                        msg.detail?.let {
+                            Text(it, style = ProType.Caption, color = ProColors.Label2, textAlign = TextAlign.Center)
+                        }
+                    }
                 }
             }
         }

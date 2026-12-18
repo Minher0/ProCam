@@ -158,3 +158,17 @@ class FrameAnalyzerTest {
         assertEquals(-1f, stats.evOffset, 0.1f)
     }
 }
+
+class SaveErrorTest {
+    @Test fun outOfSpaceIsDetectedThroughCauses() {
+        assertTrue(MediaSaver.isOutOfSpace(RuntimeException(java.io.IOException("write failed: ENOSPC (No space left on device)"))))
+        assertTrue(!MediaSaver.isOutOfSpace(IllegalArgumentException("Image with invalid width")))
+        assertTrue(!MediaSaver.isOutOfSpace(null))
+    }
+
+    @Test fun reasonIsShortAndNamesTheException() {
+        val r = MediaSaver.reason(IllegalArgumentException("Bad DNG\nsecond line"))
+        assertEquals("IllegalArgumentException: Bad DNG", r)
+        assertEquals(null, MediaSaver.reason(null))
+    }
+}

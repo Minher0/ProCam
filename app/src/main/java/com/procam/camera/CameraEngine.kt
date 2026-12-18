@@ -57,6 +57,8 @@ class StillFrames(
     val raw: Image?,
     val result: TotalCaptureResult,
     val characteristics: CameraCharacteristics,
+    /** Characteristics of the physical sensor that produced the frame, on a logical multi-camera. */
+    val physicalCharacteristics: CameraCharacteristics? = null,
 ) {
     fun close() {
         runCatching { jpeg?.close() }
@@ -541,7 +543,10 @@ class CameraEngine(context: Context) {
             val exposureMs = if (p.manualExposure) (p.exposureNs ?: 0L) / 1_000_000L else 0L
             withTimeout(CAPTURE_TIMEOUT_MS + exposureMs * 2) {
                 val result = pend.result.await()
-                StillFrames(pend.jpeg?.await(), pend.raw?.await(), result, chars)
+                val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+                    ?.takeIf { it != camInfo.id }
+                    ?.let { id -> runCatching { manager.getCameraCharacteristics(id) }.getOrNull() }
+                StillFrames(pend.jpeg?.await(), pend.raw?.await(), result, chars, physical)
             }
         } catch (e: Throwable) {
             // Close whatever arrived so the readers do not run out of buffers.

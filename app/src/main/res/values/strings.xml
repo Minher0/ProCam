@@ -6,8 +6,12 @@
     <string name="msg_raw_unavailable">RAW isn’t available on this lens. Saving JPEG.</string>
     <string name="msg_camera_unavailable">The camera is in use by another app.</string>
     <string name="msg_capture_failed">The photo couldn’t be taken. Try again.</string>
-    <string name="msg_save_failed">The photo couldn’t be saved. Check free storage.</string>
-    <string name="msg_no_gallery">No app can open photos. Find them in DCIM/ProCam.</string>
+    <string name="msg_save_failed">The photo wasn’t saved.</string>
+    <string name="msg_save_no_space">The photo wasn’t saved: the phone’s storage is full.</string>
+    <string name="msg_raw_save_failed">JPEG saved. The DNG couldn’t be saved.</string>
+    <string name="msg_jpeg_save_failed">DNG saved. The JPEG couldn’t be saved.</string>
+    <string name="msg_delete_failed">The photo couldn’t be deleted.</string>
+    <string name="msg_no_app">No app on this phone can do this.</string>
 
     <!-- Pro controls -->
     <string name="pro_ev">EV</string>
@@ -83,4 +87,28 @@
     <string name="perm_denied_body">Camera access is turned off for ProCam. Turn it on in Settings › Permissions › Camera.</string>
     <string name="perm_allow">Allow Camera Access</string>
     <string name="perm_open_settings">Open Settings</string>
+
+    <!-- Gallery -->
+    <string name="gallery_title">Photos</string>
+    <plurals name="gallery_count">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <string name="gallery_empty_title">No photos yet</string>
+    <string name="gallery_empty_body">Photos you take with ProCam appear here.</string>
+    <string name="gallery_take_photo">Take a Photo</string>
+    <string name="gallery_access_body">Photos from an earlier install of ProCam appear here once you allow access to your photos.</string>
+    <string name="gallery_access_allow">Allow Access</string>
+    <string name="cd_back_to_camera">Back to camera</string>
+    <string name="cd_photo">Photo, %1$s</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_all_photos">All photos</string>
+    <string name="action_share">Share</string>
+    <string name="action_info">Info</string>
+    <string name="action_open_with">Open With</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="delete_title">Delete this photo?</string>
+    <string name="delete_body_both">Both the JPEG and the DNG will be removed from this phone.</string>
+    <string name="delete_body_one">It will be removed from this phone.</string>
 </resources>

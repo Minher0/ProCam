@@ -3,8 +3,10 @@ package com.procam.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.media.AudioManager
 import android.media.MediaActionSound
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
@@ -49,14 +51,28 @@ data class ManualValues(
     val evIndex: Int = 0,
 )
 
-data class UiMessage(@param:StringRes val text: Int, val id: Long = SystemClock.uptimeMillis())
+/** A transient message; [detail] carries a short technical cause for error reports. */
+data class UiMessage(
+    @param:StringRes val text: Int,
+    val detail: String? = null,
+    val id: Long = SystemClock.uptimeMillis(),
+)
 
 /** A long exposure in progress, so the shutter ring can show it on the same clock. */
 data class ExposureClock(val startedAt: Long, val durationMs: Long)
 
 data class ZoomRequest(val target: Float, val id: Long = SystemClock.uptimeMillis())
 
-data class Thumbnail(val bitmap: Bitmap, val orientation: Int, val id: Long = SystemClock.uptimeMillis())
+/**
+ * Thumbnail of the last photo. [orientation] is the device rotation the bitmap was framed in (0 for
+ * an upright image); [takenAt] is wall-clock time, to tell which of two thumbnails is newer.
+ */
+data class Thumbnail(
+    val bitmap: Bitmap,
+    val orientation: Int,
+    val takenAt: Long,
+    val id: Long = SystemClock.uptimeMillis(),
+)
 
 data class CameraUiState(
     val permissionGranted: Boolean = false,
@@ -116,6 +132,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private val saver = MediaSaver(app)
     private val store = SettingsStore(app)
     private val sound = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) }
+    private val audio = app.getSystemService(AudioManager::class.java)
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -141,6 +158,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     private var surface: SurfaceTexture? = null
     private var resumed = false
+    /** True while another full-screen surface (the gallery) covers the viewfinder. */
+    private var suspended = false
     private val openMutex = Mutex()
     private var openJob: Job? = null
     private var focusResetJob: Job? = null
@@ -195,6 +214,23 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         requestOpen()
     }
 
+    /** Releases the camera while the gallery covers the viewfinder, and reopens it afterwards. */
+    fun setSuspended(value: Boolean) {
+        if (suspended == value) return
+        suspended = value
+        if (value) countdownJob?.cancel()
+        requestOpen()
+    }
+
+    fun isShutterKeyActive(): Boolean = !suspended && resumed && _state.value.permissionGranted
+
+    /** Volume and camera keys. Returns false when the viewfinder is not showing. */
+    fun onHardwareShutter(): Boolean {
+        if (suspended || !resumed || !_state.value.permissionGranted) return false
+        onShutter()
+        return true
+    }
+
     fun onSurfaceAvailable(texture: SurfaceTexture) {
         surface = texture
         requestOpen()
@@ -213,7 +249,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 val texture = surface
                 val s = _state.value
                 val id = s.cameraId
-                if (!resumed || !s.permissionGranted || texture == null || id == null) {
+                if (!resumed || suspended || !s.permissionGranted || texture == null || id == null) {
                     engine.close()
                     return@withLock
                 }
@@ -463,7 +499,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             capturing = true,
             exposure = if (exposureMs >= 500) ExposureClock(SystemClock.uptimeMillis(), exposureMs) else null,
         )
-        if (s.settings.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
+        if (shouldPlayShutterSound(s.settings.shutterSound)) sound.play(MediaActionSound.SHUTTER_CLICK)
         _shutterEvents.tryEmit(SystemClock.uptimeMillis())
 
         viewModelScope.launch {
@@ -472,28 +508,49 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showMessage(R.string.msg_capture_failed)
+                showMessage(R.string.msg_capture_failed, MediaSaver.reason(e))
                 null
             } finally {
                 _state.value = _state.value.copy(capturing = false, exposure = null)
             }
             if (frames == null) return@launch
-            if (thumb != null) _state.value = _state.value.copy(thumbnail = Thumbnail(thumb, orientation))
-            try {
-                val saved = saver.save(frames, rotation, takenAt)
-                _state.value = _state.value.copy(lastUri = saved.jpeg ?: saved.raw)
+            if (thumb != null) _state.value = _state.value.copy(thumbnail = Thumbnail(thumb, orientation, takenAt))
+            val saved = try {
+                saver.save(frames, rotation, takenAt)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showMessage(R.string.msg_save_failed)
+                MediaSaver.Saved(null, null, jpegError = e)
             }
+            saved.any?.let { _state.value = _state.value.copy(lastUri = it) }
+            reportSave(saved)
         }
     }
 
     // endregion
 
-    private fun showMessage(@StringRes text: Int) {
-        _state.value = _state.value.copy(message = UiMessage(text))
+    private fun showMessage(@StringRes text: Int, detail: String? = null) {
+        _state.value = _state.value.copy(message = UiMessage(text, detail))
+    }
+
+    /** Says exactly what was and was not saved, with the cause, instead of a generic failure. */
+    private fun reportSave(saved: MediaSaver.Saved) {
+        val error = saved.jpegError ?: saved.rawError ?: return
+        when {
+            MediaSaver.isOutOfSpace(error) -> showMessage(R.string.msg_save_no_space)
+            saved.any == null -> showMessage(R.string.msg_save_failed, MediaSaver.reason(error))
+            saved.rawError != null -> showMessage(R.string.msg_raw_save_failed, MediaSaver.reason(saved.rawError))
+            else -> showMessage(R.string.msg_jpeg_save_failed, MediaSaver.reason(saved.jpegError))
+        }
+    }
+
+    /**
+     * Silent and vibrate modes mute the shutter, except where the law requires the sound (the
+     * system reports it through mustPlayShutterSound).
+     */
+    private fun shouldPlayShutterSound(enabled: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && MediaActionSound.mustPlayShutterSound()) return true
+        return enabled && audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL
     }
 
     override fun notify(@StringRes text: Int) = showMessage(text)

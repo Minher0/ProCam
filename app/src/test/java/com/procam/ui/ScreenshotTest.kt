@@ -2,6 +2,7 @@ package com.procam.ui
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.Uri
 import android.util.Range
 import android.util.Size
 import androidx.compose.foundation.Canvas
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -31,7 +33,13 @@ import com.procam.camera.LensOption
 import com.procam.camera.LiveReadout
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.ProControl
+import com.procam.gallery.GalleryImages
+import com.procam.gallery.GalleryItem
+import com.procam.gallery.LocalGalleryImages
+import com.procam.gallery.PhotoInfo
 import com.procam.ui.components.FocusReticle
+import com.procam.ui.gallery.GalleryGrid
+import com.procam.ui.gallery.PhotoViewer
 import com.procam.ui.components.GridOverlay
 import com.procam.ui.components.Histogram
 import com.procam.ui.components.PermissionScreen
@@ -95,7 +103,7 @@ class ScreenshotTest {
         c.drawColor(0xFF2B3A55.toInt())
         c.drawCircle(80f, 60f, 22f, android.graphics.Paint().apply { color = 0xFFFFC27A.toInt() })
         c.drawRect(0f, 100f, 120f, 160f, android.graphics.Paint().apply { color = 0xFF1B2416.toInt() })
-        Thumbnail(bmp, 0, id = 1)
+        Thumbnail(bmp, 0, takenAt = 0L, id = 1)
     }
 
     private object NoActions : CameraActions {
@@ -155,7 +163,7 @@ class ScreenshotTest {
             ProCamTheme {
                 CameraScreenContent(
                     state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
-                    onOpenLastPhoto = {}, viewfinder = { FakeViewfinder(state, it) },
+                    onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(state, it) },
                     initialSettingsOpen = settingsOpen, initialFormatMenuOpen = menuOpen,
                 )
             }
@@ -221,6 +229,79 @@ class ScreenshotTest {
             ),
         )
         compose.onRoot().captureRoboImage("screenshots/07_pro_focus_fr.png")
+    }
+
+    private val galleryItems = List(14) { i ->
+        GalleryItem(
+            key = i.toLong() + 1, name = "PRC_$i",
+            jpeg = Uri.parse("content://procam/$i.jpg"),
+            raw = if (i % 3 == 0) Uri.parse("content://procam/$i.dng") else null,
+            dateTaken = 1_765_000_000_000L - i * 3_600_000L,
+            jpegBytes = 3_400_000, rawBytes = if (i % 3 == 0) 24_100_000 else 0,
+        )
+    }
+
+    /** Paints a different dusk scene per photo in place of decoded files. */
+    private object FakeImages : GalleryImages {
+        private fun paint(key: Long, w: Int, h: Int): Bitmap {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            val hue = (key * 47 % 360).toFloat()
+            val sky = android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.45f, 0.55f))
+            val glow = android.graphics.Color.HSVToColor(floatArrayOf((hue + 30) % 360, 0.5f, 0.95f))
+            val p = android.graphics.Paint()
+            p.shader = android.graphics.LinearGradient(0f, 0f, 0f, h * 0.7f, sky, glow, android.graphics.Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+            p.shader = null
+            p.color = 0xFF1C1F24.toInt()
+            c.drawRect(0f, h * (0.62f + (key % 4) * 0.05f), w.toFloat(), h.toFloat(), p)
+            p.color = 0xFFFFE2B0.toInt()
+            c.drawCircle(w * (0.3f + (key % 5) * 0.1f), h * 0.45f, w * 0.06f, p)
+            return bmp
+        }
+        override fun cachedThumbnail(item: GalleryItem) = paint(item.key, 240, 320)
+        override suspend fun thumbnail(item: GalleryItem, sizePx: Int) = paint(item.key, 240, 320)
+        override suspend fun full(item: GalleryItem, maxPx: Int) = paint(item.key, 900, 1200)
+        override suspend fun info(item: GalleryItem) = PhotoInfo(
+            iso = 400, exposureSeconds = 1.0 / 125, aperture = 1.8, focalLength = 6.9, focalLength35 = 24,
+            width = 4032, height = 3024, model = "Pixel 9 Pro",
+        )
+    }
+
+    private fun renderGallery(content: @Composable () -> Unit) {
+        compose.setContent {
+            ProCamTheme { CompositionLocalProvider(LocalGalleryImages provides FakeImages) { content() } }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+    }
+
+    @Test fun galleryGrid() {
+        renderGallery { GalleryGrid(galleryItems, onBack = {}, onOpen = { _, _ -> }, showAccessFooter = true, onRequestAccess = {}) }
+        compose.onRoot().captureRoboImage("screenshots/09_gallery_grid.png")
+    }
+
+    @Test fun galleryEmpty() {
+        renderGallery { GalleryGrid(emptyList(), onBack = {}, onOpen = { _, _ -> }, showAccessFooter = false, onRequestAccess = {}) }
+        compose.onRoot().captureRoboImage("screenshots/10_gallery_empty.png")
+    }
+
+    @Test fun photoViewerWithInfo() {
+        renderGallery {
+            PhotoViewer(
+                items = galleryItems, startKey = 1, onClose = {}, onShowGrid = {}, onShare = {},
+                onOpenWith = {}, onDelete = {}, initialInfo = true,
+            )
+        }
+        compose.onRoot().captureRoboImage("screenshots/11_viewer_info.png")
+    }
+
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun photoViewerFrench() {
+        renderGallery {
+            PhotoViewer(items = galleryItems, startKey = 2, onClose = {}, onShowGrid = {}, onShare = {}, onOpenWith = {}, onDelete = {})
+        }
+        compose.onRoot().captureRoboImage("screenshots/12_viewer_fr.png")
     }
 
     @Test fun permission() {

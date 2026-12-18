@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.procam.gallery.GalleryViewModel
 import com.procam.ui.CameraScreen
 import com.procam.ui.CameraViewModel
 import com.procam.ui.components.PermissionScreen
@@ -31,6 +32,7 @@ import com.procam.ui.theme.ProCamTheme
 class MainActivity : ComponentActivity() {
 
     private val vm: CameraViewModel by viewModels()
+    private val gallery: GalleryViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,7 +63,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(granted) { vm.onPermission(granted) }
 
                 if (granted) {
-                    CameraScreen(vm)
+                    CameraScreen(vm, gallery)
                 } else {
                     val permanentlyDenied = asked && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
                     PermissionScreen(
@@ -80,12 +82,11 @@ class MainActivity : ComponentActivity() {
 
     /** Volume keys and a hardware camera key act as the shutter, as on a real camera. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (hasCameraPermission() && event.repeatCount == 0) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_CAMERA -> {
-                    vm.onShutter()
-                    return true
-                }
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_CAMERA -> {
+                // Only while the viewfinder shows; in the gallery the keys keep their usual role.
+                if (event.repeatCount > 0 && vm.isShutterKeyActive()) return true
+                if (event.repeatCount == 0 && vm.onHardwareShutter()) return true
             }
         }
         return super.onKeyDown(keyCode, event)

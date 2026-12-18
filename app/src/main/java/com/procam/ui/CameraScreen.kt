@@ -1,8 +1,18 @@
 package com.procam.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.view.OrientationEventListener
+import android.widget.Toast
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.procam.gallery.GalleryViewModel
+import com.procam.gallery.LocalGalleryImages
+import com.procam.ui.gallery.GalleryHost
+import com.procam.ui.gallery.GalleryRoute
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
@@ -78,8 +88,11 @@ import kotlinx.coroutines.flow.collectLatest
  * overlaps the image, a gradient scrim keeps them legible.
  */
 @Composable
-fun CameraScreen(vm: CameraViewModel) {
+fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val items by gallery.items.collectAsStateWithLifecycle()
+    val stored by gallery.latest.collectAsStateWithLifecycle()
+    var route by rememberSaveable(stateSaver = GalleryRoute.Saver) { mutableStateOf(GalleryRoute()) }
     val readout by vm.readout.collectAsStateWithLifecycle()
     val stats by vm.stats.collectAsStateWithLifecycle()
     val orientation by vm.orientation.collectAsStateWithLifecycle()
@@ -96,31 +109,55 @@ fun CameraScreen(vm: CameraViewModel) {
     }
 
     LaunchedEffect(state.message?.id) {
-        val id = state.message?.id ?: return@LaunchedEffect
-        delay(2600)
-        vm.dismissMessage(id)
+        val msg = state.message ?: return@LaunchedEffect
+        // Errors with a technical cause stay longer, so the cause can be read or reported.
+        delay(if (msg.detail != null) 7000 else 2600)
+        vm.dismissMessage(msg.id)
     }
 
-    CameraScreenContent(
-        state = state,
-        readout = readout,
-        stats = stats,
-        orientation = orientation,
-        actions = vm,
-        onOpenLastPhoto = {
-            val uri = state.lastUri ?: return@CameraScreenContent
-            val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            try {
-                context.startActivity(intent)
-            } catch (e: ActivityNotFoundException) {
-                vm.notify(R.string.msg_no_gallery)
-            }
-        },
-        viewfinder = { modifier -> Viewfinder(vm, state, readout, stats, modifier) },
-    )
+    // The camera is released while the gallery covers it, and reopened when it closes.
+    LaunchedEffect(route.open) { vm.setSuspended(route.open) }
+
+    // The newer of the instant capture preview and the newest photo on disk.
+    val captured = state.thumbnail
+    val photo = when {
+        captured == null -> stored
+        stored == null -> captured
+        captured.takenAt >= stored!!.takenAt -> captured
+        else -> stored
+    }
+
+    CompositionLocalProvider(LocalGalleryImages provides gallery) {
+        Box(Modifier.fillMaxSize()) {
+            CameraScreenContent(
+                state = state,
+                readout = readout,
+                stats = stats,
+                orientation = orientation,
+                actions = vm,
+                latestPhoto = photo,
+                onOpenLastPhoto = { origin ->
+                    val first = items?.firstOrNull() ?: return@CameraScreenContent
+                    route = GalleryRoute(viewerKey = first.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY)
+                },
+                viewfinder = { modifier -> Viewfinder(vm, state, readout, stats, modifier) },
+            )
+            GalleryHost(
+                items = items,
+                route = route,
+                onRoute = { route = it },
+                onDelete = { item, consent ->
+                    gallery.delete(item, consent) { toast(context, R.string.msg_delete_failed) }
+                },
+                onRefresh = gallery::refresh,
+                onMessage = { toast(context, it) },
+            )
+        }
+    }
 }
+
+private fun toast(context: android.content.Context, text: Int) =
+    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
 /** The whole camera screen as a function of its state; the viewfinder is a slot. */
 @Composable
@@ -130,8 +167,9 @@ fun CameraScreenContent(
     stats: FrameStats?,
     orientation: Int,
     actions: CameraActions,
-    onOpenLastPhoto: () -> Unit,
+    onOpenLastPhoto: (TransformOrigin) -> Unit,
     viewfinder: @Composable (Modifier) -> Unit,
+    latestPhoto: Thumbnail? = state.thumbnail,
     initialSettingsOpen: Boolean = false,
     initialFormatMenuOpen: Boolean = false,
 ) {
@@ -155,7 +193,9 @@ fun CameraScreenContent(
     if (active != null) lastActive = active
 
     CompositionLocalProvider(LocalHaptics provides haptics) {
-        Box(Modifier.fillMaxSize().background(ProColors.Black)) {
+        var rootSize by remember { mutableStateOf(IntSize(1, 1)) }
+        var thumbBounds by remember { mutableStateOf(Rect.Zero) }
+        Box(Modifier.fillMaxSize().background(ProColors.Black).onSizeChanged { rootSize = it }) {
             Column(Modifier.fillMaxSize()) {
                 TopBar(
                     flash = state.flash,
@@ -216,9 +256,15 @@ fun CameraScreenContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ThumbnailButton(
-                            thumbnail = state.thumbnail,
-                            onClick = onOpenLastPhoto,
-                            modifier = Modifier.graphicsLayer { rotationZ = iconRotation.value },
+                            thumbnail = latestPhoto,
+                            onClick = {
+                                // The viewer grows out of the thumbnail.
+                                val c = thumbBounds.center
+                                onOpenLastPhoto(TransformOrigin(c.x / rootSize.width, c.y / rootSize.height))
+                            },
+                            modifier = Modifier
+                                .onGloballyPositioned { thumbBounds = it.boundsInRoot() }
+                                .graphicsLayer { rotationZ = iconRotation.value },
                         )
                         ShutterButton(
                             capturing = state.capturing,
