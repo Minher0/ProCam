@@ -1,5 +1,10 @@
 # ProCam
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/svg/procam-horizontal-dark.svg">
+  <img alt="ProCam" src="branding/svg/procam-horizontal.svg" width="360">
+</picture>
+
 Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise au point, correction d'exposition) et capture **JPEG**, **RAW (DNG)** ou **RAW + JPEG**.
 
 | Photo | Pro · ISO | Pro · manuel complet | Format |
@@ -83,3 +88,7 @@ ui/       CameraViewModel (état, priorités, capture), CameraScreen (contenu sa
 - Interface conçue pour le portrait (les icônes pivotent, pas la mise en page). Sur tablette et pliable sous Android 16, le portrait est conservé par une option de compatibilité temporaire ; une mise en page paysage reste à faire.
 - En zoom numérique sur une caméra logique, le DNG contient tout le champ du capteur actif (le recadrage n'est appliqué qu'au JPEG).
 - La qualité du RAW, les plages ISO et vitesse et la disponibilité de la balance des blancs en Kelvin dépendent de ce que le fabricant expose dans Camera2.
+
+## Identité visuelle
+
+Logo « Bord net », icône et guide d'usage : voir [`branding/`](branding/README.md).

@@ -1,0 +1,35 @@
+{
+  "brand": "ProCam",
+  "tagline": "L'appareil photo pro pour Android",
+  "brief": "Une app photo Android pour photographes exigeants : RAW/DNG, réglages manuels, focus peaking, vérification de l'exposition. Le logo doit parler de précision et de netteté sans tomber dans les clichés de la catégorie (diaphragme, boîtier, objectif dessiné).",
+  "adjectives": ["précis", "net", "sobre", "pro"],
+  "criteria": "Réussite : se distingue des icônes d'appareil photo, reconnaissable à 16 px, fonctionne en une couleur et sur le noir de l'app.",
+  "mockups": ["app-icon", "favicon-tab", "website", "social", "sticker", "business-card"],
+  "nav": ["Fonctions", "RAW", "Télécharger"],
+  "brand_color": "#FFB340",
+  "tile_color": "#000000",
+  "greyscale": false,
+  "final": true,
+  "deck_title": "identité finale",
+  "concepts": [
+    {
+      "name": "Bord net",
+      "symbol": "../svg/procam-symbol.svg",
+      "lockup": "../svg/procam-horizontal.svg",
+      "stacked": "../svg/procam-stacked.svg",
+      "avatar": "../svg/procam-symbol-small.svg",
+      "symbol_on_tile": "../svg/procam-symbol-dark.svg",
+      "symbol_on_dark": "../svg/procam-symbol-dark.svg",
+      "lockup_on_dark": "../svg/procam-horizontal-dark.svg",
+      "stacked_on_dark": "../svg/procam-stacked-dark.svg",
+      "stacked_on_tile": "../svg/procam-stacked-dark.svg",
+      "idea": "Un sujet net, son contour allumé comme par le focus peaking.",
+      "rationale": [
+        "Dit ce que fait ProCam (la netteté maîtrisée) sans dessiner un appareil",
+        "Deux formes, deux couleurs : lisible à 16 px et en une seule couleur",
+        "L'ambre « Safelight » de l'app devient la couleur de la marque"
+      ]
+    }
+  ],
+  "recommendation": "Bord net, retenu : construit sur trois cercles concentriques, il fonctionne de l'icône Android à l'enseigne, et son arc peut s'animer (la mise au point qui « s'allume »)."
+}
