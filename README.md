@@ -15,6 +15,10 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
 |---|---|---|---|
 | ![](app/screenshots/15_video.png) | ![](app/screenshots/16_pro_video_recording.png) | ![](app/screenshots/17_video_format_menu.png) | ![](app/screenshots/18_stabilization_fr.png) |
 
+| Format d'image et mégapixels |
+|---|
+| ![](app/screenshots/19_photo_ratio_fr.png) |
+
 | Galerie | Visionneuse et infos | Vérification de l'exposition | Focus peaking |
 |---|---|---|---|
 | ![](app/screenshots/09_gallery_grid.png) | ![](app/screenshots/11_viewer_info.png) | ![](app/screenshots/13_exposure_check.png) | ![](app/screenshots/14_focus_peaking.png) |
@@ -32,12 +36,15 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
   - mise au point manuelle en mètres (∞ à la distance minimale) ;
   - correction d'exposition par 1/3 IL.
 - **Vidéo** (modes **Vidéo** et **Vidéo Pro**) :
-  - 720p, 1080p ou 4K ; 24, 25, 30 ou 60 i/s ; H.264 ou H.265. Les combinaisons que la caméra ou l'encodeur ne savent pas faire sont grisées, et un choix impossible est ramené au plus proche ;
+  - 720p, 1080p ou 4K ; 16:9, 4:3 ou 1:1 ; 24, 25, 30 ou 60 i/s ; H.264 ou H.265. Les combinaisons que le capteur (sa durée d'image minimale pour chaque taille) ou l'encodeur ne savent pas faire sont grisées, et un choix impossible est ramené au plus proche ;
+  - quand l'exposition automatique du téléphone ne suit pas la cadence choisie (certains la plafonnent à 30 i/s), ProCam mesure la lumière et règle ISO et vitesse lui-même (vitesse à 1/(2 × cadence)) ;
   - en Vidéo Pro, les mêmes réglages manuels qu'en photo (ISO, vitesse, balance des blancs, mise au point avec focus peaking), réglables pendant l'enregistrement ; la vitesse s'arrête à 1/cadence (une image ne peut pas durer plus longtemps) ;
   - cadence constante, mise au point continue adaptée à la vidéo, son stéréo AAC 48 kHz (le micro est demandé à la première ouverture d'un mode vidéo ; sans lui, la vidéo est muette et l'app le dit) ;
   - l'enregistrement démarre sans couper le viseur (surface d'encodage persistante), compteur rouge en haut de l'image ; changer de mode, de caméra ou de format est bloqué pendant l'enregistrement ;
   - les vidéos sont dans `DCIM/ProCam` (MP4) et se lisent dans la galerie de l'app.
-- **Stabilisation** (bouton en haut, en Pro et en vidéo) : optique (OIS) à couper sur trépied, électronique (EIS) en vidéo. Chacune n'apparaît que si l'objectif la propose ; le mode Photo garde l'OIS active.
+- **Stabilisation** (bouton en haut, en Pro et en vidéo) : optique (OIS) à couper sur trépied, électronique (EIS) en vidéo, appliquée aussi au viseur sur Android 13+ quand la caméra le permet. Chacune n'apparaît que si l'objectif la propose, et le menu affiche ce que la caméra applique réellement ; le mode Photo garde l'OIS active.
+- **Format d'image et mégapixels** : 4:3, 16:9 ou 1:1 en photo (le JPEG ; le DNG garde tout le capteur), selon les tailles que la caméra propose ; la puce du haut affiche les mégapixels de la prochaine photo et le menu la taille exacte de chaque fichier.
+- **Capacités de la caméra** (Réglages › Diagnostic) : rapport texte de tout ce que le téléphone déclare (tailles, cadences, plages d'exposition auto, stabilisation, encodeurs) et de ce que la dernière image a réellement utilisé, à copier ou partager.
 - **Viseur** : grille des tiers, niveau d'horizon, histogramme RVB avec signal d'écrêtage, **vérification de l'exposition** (zones surexposées rayées de rouge, sous-exposées rayées de bleu, par shader GPU sur Android 13+), **focus peaking** en mise au point manuelle (contours nets colorés en ambre, vert ou magenta), mise au point au toucher, **verrou AE/AF** en appui long, correction d'exposition en glissant verticalement (mode Photo), pincement pour zoomer, balayage pour changer de mode.
 - **Objectifs** : boutons 0.5× / 1× / 2× / 3×… déduits des focales réelles (caméras logiques multi-capteurs ou caméras séparées), caméra avant/arrière.
 - Flash (auto / activé / torche ; torche seule en vidéo), retardateur 3 s / 10 s (annulable, aussi avant une vidéo), **boutons de volume = déclencheur** (et départ/arrêt en vidéo).

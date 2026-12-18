@@ -346,3 +346,30 @@ fun RecordingBadge(clock: RecordingClock, modifier: Modifier = Modifier) {
         Text(time, style = ProType.Value, color = ProColors.Label)
     }
 }
+
+/**
+ * Darkens what falls outside [ratio] (shown upright: a 16:9 frame is 9 wide for 16 high), for when
+ * the viewfinder stream cannot have the shape of the photo or video.
+ */
+@Composable
+fun FrameMask(ratio: com.procam.camera.AspectRatio, modifier: Modifier = Modifier) {
+    Canvas(modifier.fillMaxSize()) {
+        val target = ratio.h.toFloat() / ratio.w
+        val w: Float
+        val h: Float
+        if (size.width / size.height > target) {
+            h = size.height
+            w = h * target
+        } else {
+            w = size.width
+            h = w / target
+        }
+        val left = (size.width - w) / 2f
+        val top = (size.height - h) / 2f
+        val shade = Color.Black.copy(alpha = 0.6f)
+        drawRect(shade, Offset.Zero, Size(size.width, top))
+        drawRect(shade, Offset(0f, top + h), Size(size.width, size.height - top - h))
+        drawRect(shade, Offset(0f, top), Size(left, h))
+        drawRect(shade, Offset(left + w, top), Size(size.width - left - w, h))
+    }
+}

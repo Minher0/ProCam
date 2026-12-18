@@ -53,6 +53,7 @@ fun SettingsSheet(
     settings: AppSettings,
     onChange: (AppSettings) -> Unit,
     onDismiss: () -> Unit,
+    onShowReport: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val motion = LocalMotion.current
@@ -120,6 +121,23 @@ fun SettingsSheet(
 
             Section(stringResource(R.string.settings_feedback)) {
                 ToggleRow(stringResource(R.string.settings_haptics), null, settings.haptics) { onChange(settings.copy(haptics = it)) }
+            }
+
+            Section(stringResource(R.string.settings_diagnostics)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clickable(role = Role.Button, onClick = onShowReport)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_report), style = ProType.Body, color = ProColors.Label)
+                        Text(stringResource(R.string.settings_report_detail), style = ProType.Subhead, color = ProColors.Label2)
+                    }
+                    Text("\u203A", style = ProType.Title, color = ProColors.Label2, modifier = Modifier.padding(start = 12.dp))
+                }
             }
 
             Text(

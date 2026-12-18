@@ -147,4 +147,17 @@
     <string name="cd_play">Lire la vidéo</string>
     <string name="cd_pause">Mettre la vidéo en pause</string>
     <string name="label_video">VIDÉO</string>
+    <string name="aspect_ratio">Format d’image</string>
+    <string name="ratio_raw_note">Le DNG garde tout le capteur (4:3) ; le format d’image s’applique au JPEG.</string>
+    <string name="megapixels">%1$s Mpx</string>
+    <string name="stab_eis_file_only">Lisse les mouvements dans la vidéo enregistrée. Ce téléphone ne stabilise pas le viseur : l’effet se voit seulement dans le fichier.</string>
+    <string name="stab_applied_on">✓ Appliquée par la caméra</string>
+    <string name="stab_applied_off">✓ Désactivée sur la caméra</string>
+    <string name="stab_ignored_on">La caméra la laisse activée malgré tout</string>
+    <string name="stab_ignored_off">La caméra ne l’applique pas</string>
+    <string name="settings_diagnostics">Diagnostic</string>
+    <string name="settings_report">Capacités de la caméra</string>
+    <string name="settings_report_detail">Ce que le téléphone déclare aux apps : tailles, cadences, stabilisation. ProCam construit ses menus à partir de là.</string>
+    <string name="action_copy">Copier</string>
+    <string name="msg_copied">Copié</string>
 </resources>

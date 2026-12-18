@@ -60,6 +60,8 @@ import com.procam.ui.components.ProDialPanel
 import com.procam.ui.components.ProModel
 import com.procam.ui.components.SettingsSheet
 import com.procam.ui.components.StabilizationState
+import com.procam.ui.components.PhotoFrameState
+import com.procam.ui.components.CameraReportDialog
 import com.procam.ui.components.VideoBarState
 import com.procam.ui.components.ShutterButton
 import com.procam.ui.components.ThumbnailButton
@@ -190,6 +192,7 @@ fun CameraScreenContent(
     }
 
     var settingsOpen by remember { mutableStateOf(initialSettingsOpen) }
+    var report by remember { mutableStateOf<String?>(null) }
     val models = rememberProModels(state, readout, stats, actions::setManual)
     val active = models.firstOrNull { it.control == state.activeControl && it.interactive }
     var lastActive by remember { mutableStateOf<ProModel?>(null) }
@@ -214,7 +217,14 @@ fun CameraScreenContent(
                     initialMenuOpen = initialFormatMenuOpen,
                     video = if (state.mode.video) VideoBarState(state.activeVideo, state.videoSupport) else null,
                     onVideo = { spec -> actions.updateSettings { it.copy(video = spec) } },
-                    stabilization = stabilizationState(state),
+                    stabilization = stabilizationState(state, readout),
+                    photo = if (state.mode.video) null else PhotoFrameState(
+                        ratio = state.photoRatio,
+                        ratios = state.info?.photoRatios.orEmpty(),
+                        jpegSize = state.photoSize,
+                        rawSize = state.info?.rawSize?.takeIf { state.info.supportsRaw },
+                    ),
+                    onPhotoRatio = { r -> actions.updateSettings { it.copy(photoRatio = r) } },
                     onStabilization = { st -> actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = st.eis ?: it.eis) } },
                     locked = state.recording != null,
                     initialStabilizationOpen = initialStabilizationOpen,
@@ -301,8 +311,13 @@ fun CameraScreenContent(
                 settings = state.settings,
                 onChange = { next -> actions.updateSettings { next } },
                 onDismiss = { settingsOpen = false },
+                onShowReport = {
+                    settingsOpen = false
+                    report = actions.cameraReport()
+                },
             )
         }
+        report?.let { CameraReportDialog(it, onDismiss = { report = null }) }
     }
 }
 
@@ -310,12 +325,15 @@ fun CameraScreenContent(
  * The stabilisation switches this mode offers: optical in Pro and video when the lens has it,
  * electronic in the video modes when the camera has it. Null in Photo (always stabilised).
  */
-private fun stabilizationState(state: CameraUiState): StabilizationState? {
+private fun stabilizationState(state: CameraUiState, readout: LiveReadout): StabilizationState? {
     val info = state.info ?: return null
     if (!state.mode.pro && !state.mode.video) return null
     val st = StabilizationState(
         ois = state.settings.ois.takeIf { info.hasOis },
-        eis = state.settings.eis.takeIf { state.mode.video && info.hasEis },
+        eis = state.settings.eis.takeIf { state.mode.video && (info.hasEis || info.hasPreviewStabilization) },
+        oisApplied = readout.oisApplied,
+        eisApplied = readout.eisApplied,
+        eisInViewfinder = info.hasPreviewStabilization,
     )
     return st.takeIf { it.ois != null || it.eis != null }
 }

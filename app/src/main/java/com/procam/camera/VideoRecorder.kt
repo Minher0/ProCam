@@ -16,22 +16,45 @@ import java.util.Date
 
 /** What the phone's video encoders can do, asked once per combination. */
 object EncoderSupport {
-    private val cache = HashMap<Triple<VideoCodec, VideoResolution, Int>, Boolean>()
+    private val cache = HashMap<Triple<VideoCodec, VideoSize, Int>, Boolean>()
     private val encoders by lazy {
         runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder } }
             .getOrDefault(emptyList())
     }
 
+    /**
+     * Can an encoder take [size] at [fps]? Asked with the encoder's own frame-rate range for that
+     * size: areSizeAndRateSupported() is stricter than what encoders really sustain on many phones
+     * (it rejects 1080p60 that the phone's own camera records).
+     */
     @Synchronized
-    fun supports(codec: VideoCodec, resolution: VideoResolution, fps: Int): Boolean =
-        cache.getOrPut(Triple(codec, resolution, fps)) {
-            encoders.any { info ->
-                info.supportedTypes.any { it.equals(codec.mime, ignoreCase = true) } && runCatching {
-                    info.getCapabilitiesForType(codec.mime).videoCapabilities
-                        ?.areSizeAndRateSupported(resolution.width, resolution.height, fps.toDouble()) == true
+    fun supports(codec: VideoCodec, size: VideoSize, fps: Int): Boolean =
+        cache.getOrPut(Triple(codec, size, fps)) {
+            encodersFor(codec).any { info ->
+                runCatching {
+                    val caps = info.getCapabilitiesForType(codec.mime).videoCapabilities ?: return@runCatching false
+                    caps.isSizeSupported(size.width, size.height) &&
+                        caps.getSupportedFrameRatesFor(size.width, size.height).upper >= fps - 0.5
                 }.getOrDefault(false)
             }
         }
+
+    /** Encoder names and what each reports for the standard sizes, for the capability report. */
+    fun describe(codec: VideoCodec): List<String> = encodersFor(codec).map { info ->
+        val caps = runCatching { info.getCapabilitiesForType(codec.mime).videoCapabilities }.getOrNull()
+        val sizes = listOf(VideoResolution.HD, VideoResolution.FHD, VideoResolution.UHD).joinToString(", ") { r ->
+            val v = VideoSize(AspectRatio.R16_9, r)
+            val fps = runCatching {
+                if (caps?.isSizeSupported(v.width, v.height) == true) caps.getSupportedFrameRatesFor(v.width, v.height).upper.toInt().toString() else "-"
+            }.getOrDefault("?")
+            val strict60 = runCatching { caps?.areSizeAndRateSupported(v.width, v.height, 60.0) == true }.getOrDefault(false)
+            "${r.label} ≤$fps fps${if (strict60) " (60 strict ok)" else ""}"
+        }
+        "${info.name}${if (info.isHardwareAccelerated) " [hw]" else ""}: $sizes"
+    }
+
+    private fun encodersFor(codec: VideoCodec) =
+        encoders.filter { info -> info.supportedTypes.any { it.equals(codec.mime, ignoreCase = true) } }
 }
 
 /** Builds the MediaRecorder for one recording, fed by the camera through [surface]. */
@@ -53,7 +76,7 @@ object Recorders {
             if (output != null) r.setOutputFile(output) else r.setOutputFile(outputFile)
             r.setVideoEncodingBitRate(spec.bitRate)
             r.setVideoFrameRate(spec.fps)
-            r.setVideoSize(spec.resolution.width, spec.resolution.height)
+            r.setVideoSize(spec.width, spec.height)
             r.setVideoEncoder(if (spec.codec == VideoCodec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
             if (audio) {
                 r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)

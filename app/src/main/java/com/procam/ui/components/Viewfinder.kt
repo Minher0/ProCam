@@ -61,6 +61,7 @@ import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.procam.R
+import com.procam.camera.AspectRatio
 import com.procam.camera.CaptureMode
 import com.procam.camera.ExposureCheck
 import com.procam.camera.FocusPeaking
@@ -361,6 +362,9 @@ fun Viewfinder(
             }
         }
 
+        // When the camera has no viewfinder size in the shape being recorded, show that shape.
+        val previewShape = state.previewSize?.let { AspectRatio.of(it.width, it.height) }
+        if (previewShape != state.frameRatio) FrameMask(state.frameRatio)
         if (state.settings.grid) GridOverlay()
         if (state.settings.level) LevelOverlay()
 

@@ -27,10 +27,37 @@ enum class CaptureMode(val pro: Boolean, val video: Boolean) {
     PRO_VIDEO(pro = true, video = true),
 }
 
-enum class VideoResolution(val width: Int, val height: Int, val label: String) {
-    HD(1280, 720, "720p"),
-    FHD(1920, 1080, "1080p"),
-    UHD(3840, 2160, "4K"),
+/** Picture shape in landscape terms, as sensors and streams report sizes (4:3 = 4 wide, 3 high). */
+enum class AspectRatio(val w: Int, val h: Int, val label: String) {
+    R4_3(4, 3, "4:3"),
+    R16_9(16, 9, "16:9"),
+    R1_1(1, 1, "1:1");
+
+    val value: Float get() = w.toFloat() / h
+
+    /** True when a stream size has this shape (within 1 %, either orientation). */
+    fun matches(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val a = maxOf(width, height).toFloat() / minOf(width, height)
+        return abs(a - value) / value < 0.01f
+    }
+
+    companion object {
+        fun of(width: Int, height: Int): AspectRatio? = entries.firstOrNull { it.matches(width, height) }
+    }
+}
+
+/** Video sizes by their short side, the way cameras name them (720p, 1080p, 4K = 2160 lines). */
+enum class VideoResolution(val shortSide: Int, val label: String) {
+    HD(720, "720p"),
+    FHD(1080, "1080p"),
+    UHD(2160, "4K"),
+}
+
+/** One recordable frame size: a resolution at an aspect ratio (1080p 16:9 = 1920 x 1080). */
+data class VideoSize(val ratio: AspectRatio, val resolution: VideoResolution) {
+    val height: Int get() = resolution.shortSide
+    val width: Int get() = resolution.shortSide * ratio.w / ratio.h
 }
 
 enum class VideoCodec(val mime: String, val label: String) {
@@ -38,13 +65,18 @@ enum class VideoCodec(val mime: String, val label: String) {
     HEVC("video/hevc", "H.265"),
 }
 
-/** What a video recording writes: size, constant frame rate and codec. */
+/** What a video recording writes: size, aspect ratio, constant frame rate and codec. */
 data class VideoSpec(
     val resolution: VideoResolution = VideoResolution.FHD,
     val fps: Int = 30,
     val codec: VideoCodec = VideoCodec.HEVC,
+    val ratio: AspectRatio = AspectRatio.R16_9,
 ) {
-    /** Bit rate: about what phone cameras use, H.265 a third lighter for the same quality. */
+    val size: VideoSize get() = VideoSize(ratio, resolution)
+    val width: Int get() = size.width
+    val height: Int get() = size.height
+
+    /** Bit rate: about what phone cameras use for 16:9, scaled by pixel count; H.265 a third lighter. */
     val bitRate: Int
         get() {
             val at30 = when (resolution) {
@@ -52,8 +84,10 @@ data class VideoSpec(
                 VideoResolution.FHD -> 20_000_000.0
                 VideoResolution.UHD -> 50_000_000.0
             }
+            val area = VideoSize(AspectRatio.R16_9, resolution).let { it.width.toDouble() * it.height }
+            val pixels = width.toDouble() * height / area
             val codecFactor = if (codec == VideoCodec.HEVC) 0.65 else 1.0
-            return (at30 * (fps / 30.0).pow(0.75) * codecFactor).roundToLong().toInt()
+            return (at30 * pixels * (fps / 30.0).pow(0.75) * codecFactor).roundToLong().toInt()
         }
 
     /** Longest exposure a frame can have at this frame rate. */
@@ -72,24 +106,47 @@ data class VideoSpec(
 
         /**
          * The spec that will really be recorded: the requested one, stepped down to what the camera
-         * ([maxFps] per resolution) and the encoder ([encodes]) can do.
+         * ([maxFps] per size) and the encoders ([encodes]) can do. What gives way first: the codec,
+         * then the frame rate, then the resolution, and the aspect ratio last.
          */
         fun resolve(
             requested: VideoSpec,
-            maxFps: Map<VideoResolution, Int>,
-            encodes: (VideoCodec, VideoResolution, Int) -> Boolean,
+            maxFps: Map<VideoSize, Int>,
+            encodes: (VideoCodec, VideoSize, Int) -> Boolean,
         ): VideoSpec? {
-            val codecs = listOf(requested.codec) + VideoCodec.entries.filter { it != requested.codec }
+            val ratios = listOf(requested.ratio) + AspectRatio.entries.filter { it != requested.ratio }
             val resolutions = VideoResolution.entries.filter { it.ordinal <= requested.resolution.ordinal }.reversed() +
                 VideoResolution.entries.filter { it.ordinal > requested.resolution.ordinal }
             val rates = FRAME_RATES.filter { it <= requested.fps }.reversed() + FRAME_RATES.filter { it > requested.fps }
-            for (codec in codecs) for (res in resolutions) {
-                val max = maxFps[res] ?: continue
-                for (fps in rates) {
-                    if (fps <= max && encodes(codec, res, fps)) return VideoSpec(res, fps, codec)
+            val codecs = listOf(requested.codec) + VideoCodec.entries.filter { it != requested.codec }
+            for (ratio in ratios) for (res in resolutions) {
+                val size = VideoSize(ratio, res)
+                val max = maxFps[size] ?: continue
+                for (fps in rates) for (codec in codecs) {
+                    if (fps <= max && encodes(codec, size, fps)) return VideoSpec(res, fps, codec, ratio)
                 }
             }
             return null
+        }
+
+        /**
+         * Exposure for a video frame when ProCam meters itself (the camera's auto-exposure cannot
+         * hold this frame rate): the 180-degree shutter (1/(2 fps)) at the ISO the light asks for;
+         * shorter at base ISO in bright light, up to one full frame at top ISO in the dark.
+         * [product] is ISO x seconds. Returns (ISO, exposure ns).
+         */
+        fun softExposure(product: Double, fps: Int, isoMin: Int, isoMax: Int, tMinNs: Long): Pair<Int, Long> {
+            val frame = 1e9 / fps
+            var t = frame / 2
+            var iso = product / (t / 1e9)
+            if (iso < isoMin) {
+                iso = isoMin.toDouble()
+                t = (product / iso * 1e9).coerceAtLeast(tMinNs.toDouble())
+            } else if (iso > isoMax) {
+                iso = isoMax.toDouble()
+                t = (product / iso * 1e9).coerceAtMost(frame)
+            }
+            return iso.roundToInt().coerceIn(isoMin, isoMax) to t.roundToLong()
         }
     }
 }
@@ -105,9 +162,15 @@ data class CameraInfo(
     val isFront: Boolean,
     val sensorOrientation: Int,
     val activeArray: Rect,
+    /** Largest JPEG the camera offers. */
     val jpegSize: Size,
+    /** Every JPEG size the camera offers, as it lists them. */
+    val jpegSizes: List<Size>,
     val rawSize: Size?,
+    /** Default (4:3) viewfinder size. */
     val previewSize: Size,
+    /** Every viewfinder (SurfaceTexture) size the camera offers. */
+    val previewSizes: List<Size>,
     val supportsRaw: Boolean,
     val manualSensor: Boolean,
     val manualPostProcessing: Boolean,
@@ -130,10 +193,13 @@ data class CameraInfo(
     val hasOis: Boolean,
     /** Electronic (video) stabilisation: CONTROL_VIDEO_STABILIZATION_MODE_ON. */
     val hasEis: Boolean,
-    /** Highest constant frame rate the camera can record at each video size it offers. */
-    val videoMaxFps: Map<VideoResolution, Int>,
-    /** 16:9 preview for the video modes. */
-    val videoPreviewSize: Size,
+    /** Stabilisation that also steadies the viewfinder (Android 13+, PREVIEW_STABILIZATION). */
+    val hasPreviewStabilization: Boolean,
+    /**
+     * Highest frame rate the sensor can stream at each video size, from its minimum frame
+     * duration for MediaRecorder (not from the auto-exposure ranges, which some phones cap at 30).
+     */
+    val videoMaxFps: Map<VideoSize, Int>,
     /** Target frame-rate ranges the auto-exposure accepts. */
     val aeFpsRanges: List<Range<Int>>,
     val hasContinuousVideoAf: Boolean,
@@ -142,6 +208,25 @@ data class CameraInfo(
     val lensShadingMapAvailable: Boolean,
 ) {
     val manualFocus: Boolean get() = minFocusDiopters > 0f
+
+    /** Aspect ratios the camera can shoot stills in (it lists a JPEG size of that shape). */
+    val photoRatios: List<AspectRatio>
+        get() = AspectRatio.entries.filter { r -> jpegSizes.any { r.matches(it.width, it.height) } }
+
+    /** Largest JPEG of [ratio], or the largest JPEG when the camera has none of that shape. */
+    fun photoSize(ratio: AspectRatio): Size =
+        jpegSizes.filter { ratio.matches(it.width, it.height) }.maxByOrNull { it.width.toLong() * it.height } ?: jpegSize
+
+    /** Viewfinder of [ratio] (up to 1920 x 1080), or the 4:3 one when the camera has none. */
+    fun previewSize(ratio: AspectRatio): Size =
+        previewSizes.filter { it.width <= 1920 && it.height <= 1080 && ratio.matches(it.width, it.height) }
+            .maxByOrNull { it.width.toLong() * it.height } ?: previewSize
+
+    /** Video aspect ratios with at least one recordable size. */
+    val videoRatios: List<AspectRatio> get() = AspectRatio.entries.filter { r -> videoMaxFps.keys.any { it.ratio == r } }
+
+    /** Can the camera's auto-exposure run at [fps]? Otherwise ProCam meters video itself. */
+    fun aeSupports(fps: Int): Boolean = VideoSpec.aeFpsRange(fps, aeFpsRanges.map { it.lower to it.upper }) != null
 }
 
 /**
@@ -181,6 +266,9 @@ data class LiveReadout(
     val estimatedKelvin: Int = 5500,
     val afState: Int = 0,
     val aeState: Int = 0,
+    /** Stabilisation the camera reports it really applied to the last frame (null: not reported). */
+    val oisApplied: Boolean? = null,
+    val eisApplied: Boolean? = null,
 )
 
 /** Discrete stops shown on the dials. */

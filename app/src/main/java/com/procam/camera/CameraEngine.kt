@@ -29,6 +29,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
+import android.util.Size
 import android.view.Surface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -101,6 +102,10 @@ class CameraEngine(context: Context) {
     private var recorder: MediaRecorder? = null
     private var videoSpec: VideoSpec? = null
     private var recording = false
+    /** JPEG size of the stills session, from the chosen aspect ratio. */
+    private var jpegSize: Size? = null
+    /** Last frame's result, for the capability report ("what the camera really does"). */
+    @Volatile private var lastResult: CaptureResult? = null
     private var characteristics: CameraCharacteristics? = null
     private var info: CameraInfo? = null
     private var colorModel: ColorTemperatureModel? = null
@@ -141,8 +146,19 @@ class CameraEngine(context: Context) {
 
     // region lifecycle
 
-    /** Opens [cameraId] for stills in [format], or for video when [video] is set. */
-    suspend fun open(cameraId: String, texture: SurfaceTexture, format: CaptureFormat, params: RequestParams, video: VideoSpec? = null) =
+    /**
+     * Opens [cameraId] for stills in [format] at [stillSize], or for video when [video] is set,
+     * with a viewfinder of [previewSize].
+     */
+    suspend fun open(
+        cameraId: String,
+        texture: SurfaceTexture,
+        format: CaptureFormat,
+        params: RequestParams,
+        video: VideoSpec?,
+        previewSize: Size,
+        stillSize: Size,
+    ) =
         withContext(dispatcher) {
             closeInternal()
             val camInfo = catalog.info(cameraId)
@@ -152,8 +168,8 @@ class CameraEngine(context: Context) {
             lastAutoCcm = null
             paramsFlow.value = params
             videoSpec = video
-            val preview = if (video != null) camInfo.videoPreviewSize else camInfo.previewSize
-            texture.setDefaultBufferSize(preview.width, preview.height)
+            jpegSize = stillSize
+            texture.setDefaultBufferSize(previewSize.width, previewSize.height)
             previewSurface = Surface(texture)
             try {
                 device = openDevice(cameraId)
@@ -259,7 +275,8 @@ class CameraEngine(context: Context) {
 
         suspend fun attempt(raw: Boolean): CameraCaptureSession {
             jpegReader = if (format.jpeg || !raw) {
-                ImageReader.newInstance(camInfo.jpegSize.width, camInfo.jpegSize.height, ImageFormat.JPEG, 3)
+                val size = jpegSize ?: camInfo.jpegSize
+                ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 3)
                     .also { it.setOnImageAvailableListener(::onImageAvailable, handler) }
             } else null
             rawReader = if (raw) {
@@ -337,6 +354,9 @@ class CameraEngine(context: Context) {
     }
 
     // endregion
+
+    /** Everything the phone declares about its cameras and encoders, plus what the last frame used. */
+    fun report(currentId: String?): String = CameraReport.build(manager, currentId, lastResult, paramsFlow.value, videoSpec)
 
     // region video recording
 
@@ -539,10 +559,14 @@ class CameraEngine(context: Context) {
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
                 if (p.ois) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
         }
-        if (camInfo.hasEis) {
-            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (video != null && p.eis) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        if (camInfo.hasEis || camInfo.hasPreviewStabilization) {
+            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, when {
+                video == null || !p.eis -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                // Steadies the viewfinder too, so what you see is what is recorded.
+                camInfo.hasPreviewStabilization && Build.VERSION.SDK_INT >= 33 ->
+                    CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+                else -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            })
         }
 
         if (still) {
@@ -573,6 +597,7 @@ class CameraEngine(context: Context) {
                 _firstFrame.tryEmit(Unit)
             }
             results.tryEmit(result)
+            lastResult = result
             if (result.get(CaptureResult.CONTROL_AWB_MODE) == CameraMetadata.CONTROL_AWB_MODE_AUTO) {
                 result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.let { lastAutoCcm = it }
                 result.get(CaptureResult.COLOR_CORRECTION_GAINS)?.let { lastAutoGains = it }
@@ -593,6 +618,10 @@ class CameraEngine(context: Context) {
                 estimatedKelvin = lastKelvin,
                 afState = result.get(CaptureResult.CONTROL_AF_STATE) ?: 0,
                 aeState = result.get(CaptureResult.CONTROL_AE_STATE) ?: 0,
+                oisApplied = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)
+                    ?.let { it == CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON },
+                eisApplied = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)
+                    ?.let { it != CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF },
             )
         }
     }

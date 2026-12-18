@@ -35,6 +35,8 @@ import com.procam.camera.LiveReadout
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.ProControl
 import com.procam.camera.VideoCodec
+import com.procam.camera.VideoSize
+import com.procam.camera.AspectRatio
 import com.procam.camera.VideoResolution
 import com.procam.camera.VideoSpec
 import com.procam.ui.components.RecordingBadge
@@ -71,27 +73,38 @@ class ScreenshotTest {
 
     private val info = CameraInfo(
         id = "0", isFront = false, sensorOrientation = 90,
-        activeArray = Rect(0, 0, 4032, 3024), jpegSize = Size(4032, 3024), rawSize = Size(4032, 3024),
-        previewSize = Size(1440, 1080), supportsRaw = true, manualSensor = true, manualPostProcessing = true,
+        activeArray = Rect(0, 0, 4032, 3024), jpegSize = Size(4032, 3024),
+        jpegSizes = listOf(Size(4032, 3024), Size(4032, 2268), Size(3024, 3024), Size(1920, 1080)),
+        rawSize = Size(4032, 3024),
+        previewSize = Size(1440, 1080),
+        previewSizes = listOf(Size(1920, 1080), Size(1440, 1080), Size(1080, 1080), Size(1280, 720)),
+        supportsRaw = true, manualSensor = true, manualPostProcessing = true,
         isoRange = Range(50, 6400), exposureRange = Range(10_000L, 30_000_000_000L),
         minFocusDiopters = 10f, focusCalibrated = true, hasContinuousAf = true,
         evRange = Range(-12, 12), evStep = 1f / 6f, hasFlash = true,
         zoomMin = 0.5f, zoomMax = 10f, usesZoomRatio = true, equivalentFocal = 24f,
         physicalEquivalentFocals = listOf(13f, 24f, 72f), hasOis = true,
         hasEis = true,
-        videoMaxFps = mapOf(VideoResolution.HD to 60, VideoResolution.FHD to 60, VideoResolution.UHD to 30),
-        videoPreviewSize = Size(1920, 1080),
+        hasPreviewStabilization = false,
+        videoMaxFps = mapOf(
+            VideoSize(AspectRatio.R16_9, VideoResolution.HD) to 60, VideoSize(AspectRatio.R16_9, VideoResolution.FHD) to 60,
+            VideoSize(AspectRatio.R16_9, VideoResolution.UHD) to 30, VideoSize(AspectRatio.R4_3, VideoResolution.FHD) to 30,
+        ),
         aeFpsRanges = listOf(Range(15, 30), Range(30, 30), Range(60, 60)),
         hasContinuousVideoAf = true,
         maxAfRegions = 1, maxAeRegions = 1, lensShadingMapAvailable = true,
     )
 
     /** What a typical phone records: 4K up to 30 fps, H.265 everywhere except 720p60 in H.264 only. */
-    private val videoSupport: Map<VideoResolution, Map<Int, Set<VideoCodec>>> = mapOf(
-        VideoResolution.HD to mapOf(24 to VideoCodec.entries.toSet(), 25 to VideoCodec.entries.toSet(), 30 to VideoCodec.entries.toSet(), 60 to setOf(VideoCodec.H264)),
-        VideoResolution.FHD to mapOf(24 to VideoCodec.entries.toSet(), 25 to VideoCodec.entries.toSet(), 30 to VideoCodec.entries.toSet(), 60 to VideoCodec.entries.toSet()),
-        VideoResolution.UHD to mapOf(24 to VideoCodec.entries.toSet(), 25 to VideoCodec.entries.toSet(), 30 to VideoCodec.entries.toSet()),
-    )
+    private val videoSupport: Map<VideoSize, Map<Int, Set<VideoCodec>>> = run {
+        val all = VideoCodec.entries.toSet()
+        mapOf(
+            VideoSize(AspectRatio.R16_9, VideoResolution.HD) to mapOf(24 to all, 25 to all, 30 to all, 60 to setOf(VideoCodec.H264)),
+            VideoSize(AspectRatio.R16_9, VideoResolution.FHD) to mapOf(24 to all, 25 to all, 30 to all, 60 to all),
+            VideoSize(AspectRatio.R16_9, VideoResolution.UHD) to mapOf(24 to all, 25 to all, 30 to all),
+            VideoSize(AspectRatio.R4_3, VideoResolution.FHD) to mapOf(24 to all, 25 to all, 30 to all),
+        )
+    }
 
     private fun videoState(mode: CaptureMode, spec: VideoSpec = VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC)) =
         baseState(mode, CaptureFormat.RAW_JPEG).copy(
@@ -143,6 +156,7 @@ class ScreenshotTest {
         override fun flipCamera() = Unit
         override fun updateSettings(transform: (AppSettings) -> AppSettings) = Unit
         override fun notify(text: Int) = Unit
+        override fun cameraReport() = ""
     }
 
     private fun baseState(mode: CaptureMode, format: CaptureFormat) = CameraUiState(
@@ -182,6 +196,7 @@ class ScreenshotTest {
 
     private fun render(
         state: CameraUiState,
+        readout: LiveReadout = this.readout,
         settingsOpen: Boolean = false,
         menuOpen: Boolean = false,
         stabilizationOpen: Boolean = false,
@@ -478,8 +493,18 @@ class ScreenshotTest {
 
     @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
     @Test fun stabilizationMenuFrench() {
-        render(videoState(CaptureMode.PRO_VIDEO), stabilizationOpen = true)
+        // The phone reports OIS applied but drops EIS: the menu says so.
+        render(videoState(CaptureMode.PRO_VIDEO), readout = readout.copy(oisApplied = true, eisApplied = false), stabilizationOpen = true)
         captureScreenRoboImage("screenshots/18_stabilization_fr.png")
+    }
+
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun photoRatioMenuFrench() {
+        val state = baseState(CaptureMode.PRO, CaptureFormat.RAW_JPEG).let {
+            it.copy(settings = it.settings.copy(photoRatio = AspectRatio.R16_9))
+        }
+        render(state, menuOpen = true)
+        captureScreenRoboImage("screenshots/19_photo_ratio_fr.png")
     }
 
     @Test fun permission() {

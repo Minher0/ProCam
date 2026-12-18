@@ -3,6 +3,7 @@ package com.procam.ui
 import android.content.Context
 import androidx.core.content.edit
 import com.procam.camera.CaptureFormat
+import com.procam.camera.AspectRatio
 import com.procam.camera.CaptureMode
 import com.procam.camera.PeakingColor
 import com.procam.camera.VideoCodec
@@ -22,6 +23,8 @@ data class AppSettings(
     val peakingColor: PeakingColor = PeakingColor.AMBER,
     val haptics: Boolean = true,
     val jpegQuality: Int = 95,
+    /** Shape of the stills (the JPEG; a DNG keeps the whole sensor). */
+    val photoRatio: AspectRatio = AspectRatio.R4_3,
     /** Requested video format; the camera may record a lower one (see VideoSpec.resolve). */
     val video: VideoSpec = VideoSpec(),
     /** Optical stabilisation in Pro and video modes (Photo always uses it). */
@@ -48,7 +51,9 @@ class SettingsStore(context: Context) {
             resolution = enumOr(prefs.getString("videoResolution", null), VideoResolution.FHD),
             fps = prefs.getInt("videoFps", 30).takeIf { it in VideoSpec.FRAME_RATES } ?: 30,
             codec = enumOr(prefs.getString("videoCodec", null), VideoCodec.HEVC),
+            ratio = enumOr(prefs.getString("videoRatio", null), AspectRatio.R16_9),
         ),
+        photoRatio = enumOr(prefs.getString("photoRatio", null), AspectRatio.R4_3),
         ois = prefs.getBoolean("ois", true),
         eis = prefs.getBoolean("eis", true),
     )
@@ -68,6 +73,8 @@ class SettingsStore(context: Context) {
             putString("videoResolution", s.video.resolution.name)
             putInt("videoFps", s.video.fps)
             putString("videoCodec", s.video.codec.name)
+            putString("videoRatio", s.video.ratio.name)
+            putString("photoRatio", s.photoRatio.name)
             putBoolean("ois", s.ois)
             putBoolean("eis", s.eis)
         }

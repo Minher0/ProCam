@@ -30,6 +30,8 @@ import com.procam.camera.PendingVideo
 import com.procam.camera.VideoCodec
 import com.procam.camera.VideoFiles
 import com.procam.camera.VideoResolution
+import com.procam.camera.VideoSize
+import com.procam.camera.AspectRatio
 import com.procam.camera.VideoSpec
 import android.Manifest
 import android.content.pm.PackageManager
@@ -115,15 +117,31 @@ data class CameraUiState(
     /** Video modes: the format this camera really records (settings.video stepped down to it). */
     val activeVideo: VideoSpec? = null,
     /** What this camera and the encoders can record: frame rates and codecs per size. */
-    val videoSupport: Map<VideoResolution, Map<Int, Set<VideoCodec>>> = emptyMap(),
+    val videoSupport: Map<VideoSize, Map<Int, Set<VideoCodec>>> = emptyMap(),
     val recording: RecordingClock? = null,
 ) {
     val mode: CaptureMode get() = settings.mode
     val format: CaptureFormat get() = settings.format
 
-    /** Size of the frames the viewfinder shows: 4:3 for stills, 16:9 for video. */
-    val previewSize: Size?
-        get() = info?.let { if (mode.video) it.videoPreviewSize else it.previewSize }
+    /**
+     * Shape of the stills: the chosen ratio when this camera has JPEGs of that shape. A DNG always
+     * holds the whole sensor, so RAW alone is 4:3.
+     */
+    val photoRatio: AspectRatio
+        get() {
+            if (effectiveFormat == CaptureFormat.RAW) return AspectRatio.R4_3
+            val ratios = info?.photoRatios.orEmpty()
+            return settings.photoRatio.takeIf { it in ratios } ?: AspectRatio.R4_3
+        }
+
+    /** The JPEG size the next photo will have, as the camera lists it. */
+    val photoSize: Size? get() = info?.photoSize(photoRatio)
+
+    /** Shape of what will be recorded: the photo ratio, or the video's. */
+    val frameRatio: AspectRatio get() = if (mode.video) activeVideo?.ratio ?: AspectRatio.R16_9 else photoRatio
+
+    /** Size of the frames the viewfinder shows, in the shape of what will be recorded when the camera allows. */
+    val previewSize: Size? get() = info?.previewSize(frameRatio)
 
     /** Format that will really be written, given what this lens supports. */
     val effectiveFormat: CaptureFormat
@@ -147,6 +165,8 @@ interface CameraActions {
     fun flipCamera()
     fun updateSettings(transform: (AppSettings) -> AppSettings)
     fun notify(@StringRes text: Int)
+    /** Plain-text report of the camera's declared capabilities and what it really applies. */
+    fun cameraReport(): String
 }
 
 class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
@@ -222,13 +242,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         return withVideo(s)
     }
 
-    private val supportCache = HashMap<String, Map<VideoResolution, Map<Int, Set<VideoCodec>>>>()
+    private val supportCache = HashMap<String, Map<VideoSize, Map<Int, Set<VideoCodec>>>>()
 
-    /** Every size / frame rate / codec this camera and the phone's encoders can record. */
+    /**
+     * Every size / frame rate / codec this camera and the phone's encoders can record. A rate the
+     * camera's auto-exposure cannot hold is still offered when the sensor can be driven by hand:
+     * ProCam then meters the video itself.
+     */
     private fun videoSupportFor(info: CameraInfo) = supportCache.getOrPut(info.id) {
-        info.videoMaxFps.mapValues { (res, max) ->
-            VideoSpec.FRAME_RATES.filter { it <= max }
-                .associateWith { fps -> VideoCodec.entries.filter { EncoderSupport.supports(it, res, fps) }.toSet() }
+        info.videoMaxFps.mapValues { (size, max) ->
+            VideoSpec.FRAME_RATES.filter { it <= max && (info.aeSupports(it) || info.manualSensor) }
+                .associateWith { fps -> VideoCodec.entries.filter { EncoderSupport.supports(it, size, fps) }.toSet() }
                 .filterValues { it.isNotEmpty() }
         }.filterValues { it.isNotEmpty() }
     }
@@ -238,7 +262,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         val info = s.info
         if (info == null || !s.mode.video) return s.copy(activeVideo = null)
         val support = videoSupportFor(info)
-        val active = VideoSpec.resolve(s.settings.video, info.videoMaxFps) { c, r, f -> support[r]?.get(f)?.contains(c) == true }
+        val maxFps = support.mapValues { (_, rates) -> rates.keys.max() }
+        val active = VideoSpec.resolve(s.settings.video, maxFps) { c, v, f -> support[v]?.get(f)?.contains(c) == true }
             ?: VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264)
         return s.copy(activeVideo = active, videoSupport = support)
     }
@@ -308,7 +333,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 mutate(push = false) { withVideo(it.copy(switching = true)) }
                 val now = _state.value
                 if (!now.mode.video && now.format.raw && now.info?.supportsRaw != true) showMessage(R.string.msg_raw_unavailable)
-                engine.open(id, texture, now.effectiveFormat, buildParams(now), video = now.activeVideo)
+                val info = now.info ?: return@withLock
+                engine.open(
+                    id, texture, now.effectiveFormat, buildParams(now),
+                    video = now.activeVideo,
+                    previewSize = now.previewSize ?: info.previewSize,
+                    stillSize = now.photoSize ?: info.jpegSize,
+                )
             }
         }
     }
@@ -326,11 +357,27 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         val before = _state.value
         val after = block(before)
         _state.value = after
-        val wasPriority = isPriority(before)
-        val nowPriority = isPriority(after)
+        val wasPriority = meterDriven(before)
+        val nowPriority = meterDriven(after)
         if (nowPriority && (!wasPriority || softExposure == null)) softExposure = exposureProduct(before)
         if (!nowPriority) softExposure = null
         if (push) engine.update(buildParams(after))
+    }
+
+    /** ProCam's own meter sets the exposure: ISO/shutter priority, or video the AE cannot follow. */
+    private fun meterDriven(s: CameraUiState) = isPriority(s) || isSoftAe(s)
+
+    /**
+     * Video at a frame rate the camera's auto-exposure cannot hold (some phones cap it at 30 i/s
+     * while the sensor streams 60): with ISO and shutter both automatic, ProCam meters the frames
+     * and sets them itself, at a fixed frame duration.
+     */
+    private fun isSoftAe(s: CameraUiState): Boolean {
+        val info = s.info ?: return false
+        val video = s.activeVideo ?: return false
+        if (!s.mode.video || !info.manualSensor || info.aeSupports(video.fps)) return false
+        val m = if (s.mode.pro) s.manual else ManualValues()
+        return m.iso == null && m.exposureNs == null
     }
 
     private fun isPriority(s: CameraUiState): Boolean =
@@ -351,9 +398,17 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         var iso = m.iso
         var exposure = m.exposureNs
         val longest = longestShutter(s)
+        val video = s.activeVideo
         if (info == null || !info.manualSensor) {
             iso = null
             exposure = null
+        } else if (isSoftAe(s) && video != null) {
+            val (i, t) = VideoSpec.softExposure(
+                softExposure ?: exposureProduct(s), video.fps,
+                info.isoRange.lower, info.isoRange.upper, info.exposureRange.lower,
+            )
+            iso = i
+            exposure = t
         } else if (iso != null && exposure == null) {
             val e = softExposure ?: exposureProduct(s)
             exposure = (e / iso * 1e9).toLong()
@@ -421,24 +476,33 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     override fun setFormat(format: CaptureFormat) {
-        val before = _state.value.effectiveFormat
+        val was = _state.value
+        val before = was.effectiveFormat
         updateSettings { it.copy(format = format) }
         val now = _state.value
         if (format.raw && now.info?.supportsRaw != true) showMessage(R.string.msg_raw_unavailable)
-        if (now.effectiveFormat != before) {
+        if (now.photoRatio != was.photoRatio) {
+            // RAW alone is always 4:3: the viewfinder changes shape.
+            mutate(push = false) { it.copy(switching = true) }
+            requestOpen()
+        } else if (now.effectiveFormat != before) {
             mutate(push = false) { it.copy(switching = true) }
             viewModelScope.launch { openMutex.withLock { engine.reconfigure(now.effectiveFormat) } }
         }
     }
+
+    override fun cameraReport(): String = engine.report(_state.value.cameraId)
 
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val before = _state.value
         val next = transform(before.settings)
         mutate { it.copy(settings = next) }
         store.save(next)
-        // Photo <-> video changes the preview and the session; so does another video format.
+        // Photo <-> video changes the preview and the session; so do another video format, the
+        // electronic stabilisation (a session parameter) and another photo shape.
         val reopen = before.mode.video != next.mode.video ||
-            (next.mode.video && before.settings.video != next.video)
+            (next.mode.video && (before.settings.video != next.video || before.settings.eis != next.eis)) ||
+            (!next.mode.video && before.settings.photoRatio != next.photoRatio)
         if (reopen) {
             mutate(push = false) { withVideo(it.copy(switching = true)) }
             requestOpen()
@@ -451,16 +515,21 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         val s = _state.value
         val e = softExposure ?: return
         val info = s.info ?: return
-        if (!isPriority(s) || s.capturing || s.aeAfLocked) return
-        val target = s.manual.evIndex * info.evStep
+        if (!meterDriven(s) || s.capturing || s.aeAfLocked) return
+        val m = if (s.mode.pro) s.manual else ManualValues()
+        val target = (if (s.mode.pro) m.evIndex else s.photoEv) * info.evStep
         val error = (stats.evOffset - target).coerceIn(-2f, 2f)
         if (abs(error) < METER_DEADBAND_EV) return
         var next = e * 2.0.pow(-error * 0.5)
-        s.manual.iso?.let { iso ->
-            next = next.coerceIn(iso * info.exposureRange.lower / 1e9, iso * minOf(info.exposureRange.upper, longestShutter(s)) / 1e9)
+        val longest = minOf(info.exposureRange.upper, longestShutter(s))
+        m.iso?.let { iso ->
+            next = next.coerceIn(iso * info.exposureRange.lower / 1e9, iso * longest / 1e9)
         }
-        s.manual.exposureNs?.let { t ->
+        m.exposureNs?.let { t ->
             next = next.coerceIn(info.isoRange.lower * t / 1e9, info.isoRange.upper * t / 1e9)
+        }
+        if (m.iso == null && m.exposureNs == null) {
+            next = next.coerceIn(info.isoRange.lower * info.exposureRange.lower / 1e9, info.isoRange.upper * longest / 1e9)
         }
         if (abs(next - e) / e < 0.01) return
         softExposure = next

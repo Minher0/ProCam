@@ -154,4 +154,17 @@
     <string name="cd_play">Play video</string>
     <string name="cd_pause">Pause video</string>
     <string name="label_video">VIDEO</string>
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="ratio_raw_note">The DNG keeps the whole sensor (4:3); the ratio applies to the JPEG.</string>
+    <string name="megapixels">%1$s MP</string>
+    <string name="stab_eis_file_only">Smooths movement in the recorded video. This phone does not steady the viewfinder, so the effect shows only in the file.</string>
+    <string name="stab_applied_on">✓ Applied by the camera</string>
+    <string name="stab_applied_off">✓ Off on the camera</string>
+    <string name="stab_ignored_on">The camera keeps it on anyway</string>
+    <string name="stab_ignored_off">The camera does not apply it</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_report">Camera Capabilities</string>
+    <string name="settings_report_detail">What this phone declares to apps: sizes, frame rates, stabilization. ProCam builds its menus from it.</string>
+    <string name="action_copy">Copy</string>
+    <string name="msg_copied">Copied</string>
 </resources>

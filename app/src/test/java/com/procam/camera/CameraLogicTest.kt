@@ -195,35 +195,63 @@ class ExposureCheckTest {
 }
 
 class VideoTest {
-    private val everything: (VideoCodec, VideoResolution, Int) -> Boolean = { _, _, _ -> true }
+    private val everything: (VideoCodec, VideoSize, Int) -> Boolean = { _, _, _ -> true }
+    private fun v(r: VideoResolution, ratio: AspectRatio = AspectRatio.R16_9) = VideoSize(ratio, r)
 
     @Test fun modesKnowWhatTheyAre() {
         assertEquals(listOf(false, true, false, true), CaptureMode.entries.map { it.pro })
         assertEquals(listOf(false, false, true, true), CaptureMode.entries.map { it.video })
     }
 
+    @Test fun videoSizesFollowTheRatio() {
+        assertEquals(1920 to 1080, v(VideoResolution.FHD).let { it.width to it.height })
+        assertEquals(3840 to 2160, v(VideoResolution.UHD).let { it.width to it.height })
+        assertEquals(1440 to 1080, v(VideoResolution.FHD, AspectRatio.R4_3).let { it.width to it.height })
+        assertEquals(1080 to 1080, v(VideoResolution.FHD, AspectRatio.R1_1).let { it.width to it.height })
+    }
+
+    @Test fun aspectRatiosRecogniseCameraSizes() {
+        assertEquals(AspectRatio.R4_3, AspectRatio.of(4080, 3060))
+        assertEquals(AspectRatio.R16_9, AspectRatio.of(4080, 2296))
+        assertEquals(AspectRatio.R16_9, AspectRatio.of(1080, 1920))
+        assertEquals(AspectRatio.R1_1, AspectRatio.of(3060, 3060))
+        assertEquals(null, AspectRatio.of(2400, 1080))
+    }
+
     @Test fun requestedSpecIsKeptWhenPossible() {
         val want = VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC)
-        val max = mapOf(VideoResolution.FHD to 60, VideoResolution.UHD to 30)
+        val max = mapOf(v(VideoResolution.FHD) to 60, v(VideoResolution.UHD) to 30)
         assertEquals(want, VideoSpec.resolve(want, max, everything))
     }
 
     @Test fun frameRateStepsDownBeforeResolution() {
         // 4K60 asked, the sensor does 4K at 30 only: keep 4K, drop to 30.
-        val max = mapOf(VideoResolution.FHD to 60, VideoResolution.UHD to 30)
+        val max = mapOf(v(VideoResolution.FHD) to 60, v(VideoResolution.UHD) to 30)
         val got = VideoSpec.resolve(VideoSpec(VideoResolution.UHD, 60, VideoCodec.HEVC), max, everything)
         assertEquals(VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC), got)
     }
 
+    @Test fun sixtyIsKeptWhenTheSensorStreamsIt() {
+        val max = mapOf(v(VideoResolution.FHD) to 60, v(VideoResolution.UHD) to 30)
+        val want = VideoSpec(VideoResolution.FHD, 60, VideoCodec.H264)
+        assertEquals(want, VideoSpec.resolve(want, max, everything))
+    }
+
     @Test fun missingSizeFallsToTheNextSmaller() {
-        val max = mapOf(VideoResolution.HD to 30, VideoResolution.FHD to 30)
+        val max = mapOf(v(VideoResolution.HD) to 30, v(VideoResolution.FHD) to 30)
         val got = VideoSpec.resolve(VideoSpec(VideoResolution.UHD, 30, VideoCodec.H264), max, everything)
         assertEquals(VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264), got)
     }
 
+    @Test fun ratioIsKeptBeforeAnythingElse() {
+        val max = mapOf(v(VideoResolution.FHD) to 60, v(VideoResolution.FHD, AspectRatio.R4_3) to 30)
+        val got = VideoSpec.resolve(VideoSpec(VideoResolution.UHD, 60, VideoCodec.HEVC, AspectRatio.R4_3), max, everything)
+        assertEquals(VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC, AspectRatio.R4_3), got)
+    }
+
     @Test fun codecChangesOnlyWhenTheEncoderCannot() {
-        val max = mapOf(VideoResolution.FHD to 30)
-        val noHevc: (VideoCodec, VideoResolution, Int) -> Boolean = { c, _, _ -> c == VideoCodec.H264 }
+        val max = mapOf(v(VideoResolution.FHD) to 30)
+        val noHevc: (VideoCodec, VideoSize, Int) -> Boolean = { c, _, _ -> c == VideoCodec.H264 }
         val got = VideoSpec.resolve(VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC), max, noHevc)
         assertEquals(VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264), got)
         assertEquals(null, VideoSpec.resolve(VideoSpec(), emptyMap(), everything))
@@ -232,6 +260,7 @@ class VideoTest {
     @Test fun bitRatesAreSane() {
         assertEquals(20_000_000, VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264).bitRate)
         assertEquals(32_500_000, VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC).bitRate)
+        assertEquals(15_000_000, VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264, AspectRatio.R4_3).bitRate)
         val fhd60 = VideoSpec(VideoResolution.FHD, 60, VideoCodec.H264).bitRate
         assertTrue(fhd60 in 30_000_000..36_000_000)
         assertEquals(33_333_333L, VideoSpec(fps = 30).frameDurationNs)
@@ -243,6 +272,22 @@ class VideoTest {
         assertEquals(24 to 24, VideoSpec.aeFpsRange(24, ranges))
         assertEquals(15 to 25, VideoSpec.aeFpsRange(25, listOf(10 to 25, 15 to 25)))
         assertEquals(null, VideoSpec.aeFpsRange(25, ranges))
+    }
+
+    @Test fun softExposureUsesTheHalfFrameShutter() {
+        // ISO 400 x 1/120 s of light at 60 fps: the 180-degree shutter is 1/120.
+        val (iso, t) = VideoSpec.softExposure(400.0 / 120, 60, 50, 6400, 10_000)
+        assertEquals(400, iso)
+        assertEquals(8_333_333L, t)
+    }
+
+    @Test fun softExposureShortensInBrightLightAndLengthensInTheDark() {
+        val bright = VideoSpec.softExposure(50.0 / 2000, 60, 50, 6400, 10_000)
+        assertEquals(50, bright.first)
+        assertEquals(500_000L, bright.second)
+        val dark = VideoSpec.softExposure(6400.0 / 30, 60, 50, 6400, 10_000)
+        assertEquals(6400, dark.first)
+        assertEquals(16_666_667L, dark.second) // never longer than one frame at 60 fps
     }
 
     @Test fun durationsReadLikeACameraCounter() {

@@ -66,6 +66,9 @@ import com.procam.camera.FlashMode
 import com.procam.camera.TimerDelay
 import com.procam.camera.VideoCodec
 import com.procam.camera.VideoResolution
+import com.procam.camera.VideoSize
+import com.procam.camera.AspectRatio
+import android.util.Size
 import com.procam.camera.VideoSpec
 import kotlin.math.roundToInt
 import com.procam.ui.theme.Haptic
@@ -81,12 +84,32 @@ data class VideoBarState(
     /** The format that will really be recorded. */
     val active: VideoSpec?,
     /** What this camera and the encoders can record: frame rates and codecs per size. */
-    val support: Map<VideoResolution, Map<Int, Set<VideoCodec>>>,
+    val support: Map<VideoSize, Map<Int, Set<VideoCodec>>>,
 )
 
-/** The stabilisation switches; a null switch is not offered (lens without OIS, stills and EIS). */
+/** Shape and pixel count of the next photo, as the camera lists its sizes. */
 @Immutable
-data class StabilizationState(val ois: Boolean?, val eis: Boolean?) {
+data class PhotoFrameState(
+    val ratio: AspectRatio,
+    /** Shapes this camera offers JPEGs in. */
+    val ratios: List<AspectRatio>,
+    val jpegSize: Size?,
+    val rawSize: Size?,
+)
+
+/**
+ * The stabilisation switches; a null switch is not offered (lens without OIS, stills and EIS).
+ * The applied values are what the camera reports for the last frame: they show whether the phone
+ * honours the switch. [eisInViewfinder]: the camera steadies the preview too, not only the file.
+ */
+@Immutable
+data class StabilizationState(
+    val ois: Boolean?,
+    val eis: Boolean?,
+    val oisApplied: Boolean? = null,
+    val eisApplied: Boolean? = null,
+    val eisInViewfinder: Boolean = false,
+) {
     val any: Boolean get() = ois == true || eis == true
 }
 
@@ -116,6 +139,8 @@ fun TopBar(
     /** While recording: the format and the camera cannot change. */
     locked: Boolean = false,
     initialStabilizationOpen: Boolean = false,
+    photo: PhotoFrameState? = null,
+    onPhotoRatio: (AspectRatio) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(initialMenuOpen) }
     var stabOpen by remember { mutableStateOf(initialStabilizationOpen) }
@@ -148,15 +173,14 @@ fun TopBar(
                     VideoMenuContent(video, onVideo)
                 }
             } else {
-                FormatChip(format, rawSupported, onClick = { menuOpen = true })
+                FormatChip(format, rawSupported, photo, onClick = { menuOpen = true })
                 FormatMenu(
                     expanded = menuOpen,
                     current = format,
                     rawSupported = rawSupported,
-                    onSelect = {
-                        onFormat(it)
-                        menuOpen = false
-                    },
+                    photo = photo,
+                    onSelect = { onFormat(it) },
+                    onRatio = onPhotoRatio,
                     onDismiss = { menuOpen = false },
                 )
             }
@@ -219,12 +243,15 @@ private fun BarIcon(
 }
 
 @Composable
-private fun FormatChip(format: CaptureFormat, rawSupported: Boolean, onClick: () -> Unit) {
+private fun FormatChip(format: CaptureFormat, rawSupported: Boolean, photo: PhotoFrameState?, onClick: () -> Unit) {
     val effective = if (format.raw && !rawSupported) CaptureFormat.JPEG else format
+    // Pixel count of the main file: the JPEG, or the DNG when shooting RAW alone.
+    val pixels = (if (effective.jpeg) photo?.jpegSize else photo?.rawSize)?.let { megapixels(it) }
     val label = buildAnnotatedString {
         if (effective.raw) withStyle(SpanStyle(color = ProColors.Safelight)) { append("RAW") }
         if (effective.raw && effective.jpeg) withStyle(SpanStyle(color = ProColors.Label2)) { append(" + ") }
         if (effective.jpeg) withStyle(SpanStyle(color = ProColors.Label)) { append("JPEG") }
+        if (pixels != null) withStyle(SpanStyle(color = ProColors.Label2)) { append(" \u00B7 $pixels") }
     }
     val description = stringResource(R.string.cd_format)
     val state = formatName(effective)
@@ -269,7 +296,9 @@ private fun FormatMenu(
     expanded: Boolean,
     current: CaptureFormat,
     rawSupported: Boolean,
+    photo: PhotoFrameState?,
     onSelect: (CaptureFormat) -> Unit,
+    onRatio: (AspectRatio) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val haptics = LocalHaptics.current
@@ -316,8 +345,38 @@ private fun FormatMenu(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
+        if (photo != null) PhotoFrameSection(current, rawSupported, photo, onRatio)
     }
 }
+
+/** Aspect ratio of the stills, and the exact size and pixel count of each file the shot writes. */
+@Composable
+private fun PhotoFrameSection(current: CaptureFormat, rawSupported: Boolean, photo: PhotoFrameState, onRatio: (AspectRatio) -> Unit) {
+    val effective = if (current.raw && !rawSupported) CaptureFormat.JPEG else current
+    val note = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal)
+    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        MenuLabel(stringResource(R.string.aspect_ratio))
+        Segmented(
+            AspectRatio.entries.map { it to 0 }, photo.ratio,
+            onSelect = onRatio,
+            // A DNG holds the whole sensor: shape only applies to the JPEG.
+            enabled = { effective.jpeg && it in photo.ratios },
+        ) { r, _ -> Text(r.label, style = ProType.Footnote) }
+        Spacer(Modifier.height(10.dp))
+        if (effective.jpeg) photo.jpegSize?.let {
+            Text("JPEG \u00B7 ${megapixels(it)} \u00B7 ${it.width} \u00D7 ${it.height}", style = ProType.Footnote, color = ProColors.Label)
+        }
+        if (effective.raw) photo.rawSize?.let {
+            Text("DNG \u00B7 ${megapixels(it)} \u00B7 ${it.width} \u00D7 ${it.height}", style = ProType.Footnote, color = ProColors.Safelight)
+            Text(stringResource(R.string.ratio_raw_note), style = note, color = ProColors.Label2)
+        }
+    }
+}
+
+/** "12,5 MP" in the reader's locale. */
+@Composable
+private fun megapixels(size: Size): String =
+    stringResource(R.string.megapixels, String.format(java.util.Locale.getDefault(), "%.1f", size.width.toLong() * size.height / 1e6))
 
 /**
  * Pull-down panel anchored under the top bar. Grows from its anchor (scale 0.95 -> 1, fastSpatial)
@@ -359,7 +418,10 @@ private fun TopMenu(
 
 @Composable
 private fun VideoChip(spec: VideoSpec?, enabled: Boolean, onClick: () -> Unit) {
-    val text = spec?.let { "${it.resolution.label} \u00B7 " + stringResource(R.string.video_fps_value, it.fps) }
+    val text = spec?.let {
+        val ratio = if (it.ratio != AspectRatio.R16_9) " ${it.ratio.label}" else ""
+        "${it.resolution.label}$ratio \u00B7 " + stringResource(R.string.video_fps_value, it.fps)
+    }
         ?: stringResource(R.string.mode_video)
     val description = stringResource(R.string.cd_video_format)
     Box(
@@ -392,31 +454,39 @@ private fun VideoMenuContent(video: VideoBarState, onVideo: (VideoSpec) -> Unit)
     val spec = video.active ?: return
     val support = video.support
     Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        MenuLabel(stringResource(R.string.aspect_ratio))
+        Segmented(
+            AspectRatio.entries.map { it to 0 }, spec.ratio,
+            onSelect = { onVideo(spec.copy(ratio = it)) },
+            enabled = { r -> support.keys.any { it.ratio == r } },
+        ) { r, _ -> Text(r.label, style = ProType.Footnote) }
+        Spacer(Modifier.height(12.dp))
         MenuLabel(stringResource(R.string.video_resolution))
         Segmented(
             VideoResolution.entries.map { it to 0 }, spec.resolution,
             onSelect = { onVideo(spec.copy(resolution = it)) },
-            enabled = { it in support },
+            enabled = { VideoSize(spec.ratio, it) in support },
         ) { r, _ -> Text(r.label, style = ProType.Footnote) }
         Spacer(Modifier.height(12.dp))
         MenuLabel(stringResource(R.string.video_frame_rate))
         Segmented(
             VideoSpec.FRAME_RATES.map { it to 0 }, spec.fps,
             onSelect = { onVideo(spec.copy(fps = it)) },
-            enabled = { support[spec.resolution]?.containsKey(it) == true },
+            enabled = { support[spec.size]?.containsKey(it) == true },
         ) { f, _ -> Text(f.toString(), style = ProType.Footnote) }
         Spacer(Modifier.height(12.dp))
         MenuLabel(stringResource(R.string.video_codec))
         Segmented(
             VideoCodec.entries.map { it to 0 }, spec.codec,
             onSelect = { onVideo(spec.copy(codec = it)) },
-            enabled = { support[spec.resolution]?.get(spec.fps)?.contains(it) == true },
+            enabled = { support[spec.size]?.get(spec.fps)?.contains(it) == true },
         ) { c, _ -> Text(c.label, style = ProType.Footnote) }
         Spacer(Modifier.height(10.dp))
         val mbps = spec.bitRate / 1_000_000.0
         val mbPerMinute = (spec.bitRate / 8.0 * 60 / 1_000_000).roundToInt()
         Text(
-            stringResource(R.string.video_bitrate, mbps.roundToInt(), mbPerMinute) + "\n" +
+            "${spec.width} \u00D7 ${spec.height} \u00B7 " +
+                stringResource(R.string.video_bitrate, mbps.roundToInt(), mbPerMinute) + "\n" +
                 stringResource(if (spec.codec == VideoCodec.HEVC) R.string.video_codec_hevc_detail else R.string.video_codec_h264_detail),
             style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
             color = ProColors.Label2,
@@ -442,21 +512,47 @@ private fun StabilizationMenuContent(state: StabilizationState, onChange: (Stabi
         detail = stringResource(if (state.ois == null) R.string.stab_unavailable else R.string.stab_ois_detail),
         checked = state.ois == true,
         enabled = state.ois != null,
+        status = state.ois?.let { applied(it, state.oisApplied) },
         onChange = { onChange(state.copy(ois = it)) },
     )
     if (state.eis != null || state.ois != null) {
         MenuToggle(
             title = stringResource(R.string.stab_eis),
-            detail = stringResource(if (state.eis == null) R.string.stab_eis_unavailable else R.string.stab_eis_detail),
+            detail = stringResource(
+                when {
+                    state.eis == null -> R.string.stab_eis_unavailable
+                    state.eisInViewfinder -> R.string.stab_eis_detail
+                    else -> R.string.stab_eis_file_only
+                },
+            ),
             checked = state.eis == true,
             enabled = state.eis != null,
+            status = state.eis?.let { applied(it, state.eisApplied) },
             onChange = { onChange(state.copy(eis = it)) },
         )
     }
 }
 
+/**
+ * What the camera says it did with the last frame: on, off, or "ignored" when it does not follow
+ * the switch. Null when the phone does not report it.
+ */
 @Composable
-private fun MenuToggle(title: String, detail: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun applied(wanted: Boolean, applied: Boolean?): Pair<String, Boolean>? = when (applied) {
+    null -> null
+    wanted -> stringResource(if (applied) R.string.stab_applied_on else R.string.stab_applied_off) to true
+    else -> stringResource(if (applied) R.string.stab_ignored_on else R.string.stab_ignored_off) to false
+}
+
+@Composable
+private fun MenuToggle(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    enabled: Boolean,
+    status: Pair<String, Boolean>? = null,
+    onChange: (Boolean) -> Unit,
+) {
     val haptics = LocalHaptics.current
     Row(
         Modifier
@@ -476,6 +572,9 @@ private fun MenuToggle(title: String, detail: String, checked: Boolean, enabled:
                 style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
                 color = ProColors.Label2,
             )
+            status?.let { (text, ok) ->
+                Text(text, style = ProType.Footnote, color = if (ok) ProColors.Label else ProColors.Signal)
+            }
         }
         Spacer(Modifier.width(12.dp))
         Switch(
