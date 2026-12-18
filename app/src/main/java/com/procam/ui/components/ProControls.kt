@@ -106,8 +106,10 @@ fun rememberProModels(
             stringResource(R.string.wb_shade),
         ),
     )
+    // Last stop shown for each automatic value, so readings hovering between two stops stay put.
+    val steady = remember(info) { HashMap<ProControl, Int>() }
     return remember(info, m, readout, stats?.evOffset?.let { (it * 10).roundToInt() }, sLabels) {
-        buildModels(info, m, readout, stats, sLabels, setManual)
+        buildModels(info, m, readout, stats, sLabels, setManual, steady)
     }
 }
 
@@ -124,12 +126,21 @@ private fun buildModels(
     stats: FrameStats?,
     l: ProLabels,
     setManual: ((ManualValues) -> ManualValues) -> Unit,
+    steady: HashMap<ProControl, Int>,
 ): List<ProModel> = buildList {
+    // Automatic values are shown on the nearest 1/3 stop with hysteresis, as a camera does;
+    // manual values are shown exactly as set.
+    fun <T : Comparable<T>> pick(control: ProControl, stops: List<T>, value: T, auto: Boolean, distance: (T, T) -> Double): Int {
+        if (!auto) return Stops.nearestIndex(stops, value, distance).also { steady.remove(control) }
+        return Stops.steadyIndex(stops, value, steady[control], distance).also { steady[control] = it }
+    }
+
     val fullManual = info.manualSensor && m.iso != null && m.exposureNs != null
 
     // EV: exposure compensation, or the light meter when exposure is fully manual.
     if (fullManual) {
-        val ev = stats?.evOffset ?: 0f
+        val grid = Stops.METER_THIRDS
+        val ev = grid[pick(ProControl.EV, grid, stats?.evOffset ?: 0f, auto = true) { a, b -> abs(a - b).toDouble() }]
         add(ProModel(ProControl.EV, l.meter, Format.evValue(ev), manual = false, interactive = false,
             labels = emptyList(), index = 0, spacing = 11.dp, autoLabel = "", onIndex = {}, onAuto = {}))
     } else if (info.evRange.upper > info.evRange.lower) {
@@ -148,9 +159,9 @@ private fun buildModels(
     if (info.manualSensor) {
         val isoStops = Stops.iso(info.isoRange)
         val isoValue = m.iso ?: r.iso
-        val isoIdx = Stops.nearestIso(isoStops, isoValue)
+        val isoIdx = pick(ProControl.ISO, isoStops, isoValue, auto = m.iso == null) { a, b -> Stops.logDistance(a.toLong(), b.toLong()) }
         add(ProModel(
-            control = ProControl.ISO, label = l.iso, value = Format.iso(isoValue), manual = m.iso != null,
+            control = ProControl.ISO, label = l.iso, value = Format.iso(m.iso ?: isoStops[isoIdx]), manual = m.iso != null,
             interactive = true, labels = isoStops.map { if (it in fullIsoStops) it.toString() else null },
             index = isoIdx, spacing = 12.dp, autoLabel = l.auto,
             onIndex = { i -> setManual { it.copy(iso = isoStops[i]) } },
@@ -159,9 +170,9 @@ private fun buildModels(
 
         val shutterStops = Stops.shutter(info.exposureRange)
         val tValue = m.exposureNs ?: r.exposureNs
-        val tIdx = Stops.nearestShutter(shutterStops, tValue)
+        val tIdx = pick(ProControl.SHUTTER, shutterStops, tValue, auto = m.exposureNs == null) { a, b -> Stops.logDistance(a, b) }
         add(ProModel(
-            control = ProControl.SHUTTER, label = l.shutter, value = Format.shutter(tValue), manual = m.exposureNs != null,
+            control = ProControl.SHUTTER, label = l.shutter, value = Format.shutter(m.exposureNs ?: shutterStops[tIdx]), manual = m.exposureNs != null,
             interactive = true,
             labels = shutterStops.map { ns -> Format.shutter(ns).takeIf { it in fullShutterLabels } },
             index = tIdx, spacing = 12.dp, autoLabel = l.auto,
@@ -172,13 +183,16 @@ private fun buildModels(
 
     // White balance: Kelvin when the device allows manual colour gains, presets otherwise.
     val wbStops = Stops.whiteBalance(info.manualPostProcessing)
-    val wbValue = m.whiteBalanceK ?: r.estimatedKelvin
+    // Auto white balance is read on a 100 K grid (steadied), whatever the dial shows.
+    val kelvinGrid = Stops.whiteBalance(true)
+    val autoKelvin = kelvinGrid[pick(ProControl.WB, kelvinGrid, r.estimatedKelvin, auto = true) { a, b -> abs(a - b).toDouble() }]
+    val wbValue = m.whiteBalanceK ?: autoKelvin
     val wbIdx = Stops.nearestInt(wbStops, wbValue)
     val presets = !info.manualPostProcessing
     add(ProModel(
         control = ProControl.WB, label = l.wb,
         value = when {
-            m.whiteBalanceK == null -> Format.kelvin(r.estimatedKelvin)
+            m.whiteBalanceK == null -> Format.kelvin(autoKelvin)
             presets -> l.presets.getOrElse(wbIdx) { Format.kelvin(wbValue) }
             else -> Format.kelvin(m.whiteBalanceK)
         },
@@ -192,10 +206,10 @@ private fun buildModels(
     if (info.manualFocus) {
         val fStops = Stops.focus(info.minFocusDiopters, info.focusCalibrated)
         val fValue = m.focusDiopters ?: r.focusDiopters
-        val fIdx = Stops.nearestFloat(fStops, fValue)
+        val fIdx = pick(ProControl.FOCUS, fStops, fValue, auto = m.focusDiopters == null) { a, b -> abs(a - b).toDouble() }
         add(ProModel(
             control = ProControl.FOCUS, label = l.focus,
-            value = Format.focus(fValue, info.focusCalibrated, info.minFocusDiopters),
+            value = Format.focus(m.focusDiopters ?: fStops[fIdx], info.focusCalibrated, info.minFocusDiopters),
             manual = m.focusDiopters != null, interactive = true,
             labels = fStops.mapIndexed { i, d ->
                 when {
@@ -281,13 +295,9 @@ private fun ProChip(model: ProModel, selected: Boolean, onClick: () -> Unit, mod
                 Text(" A", style = ProType.Caption, color = ProColors.Label2)
             }
         }
-        AnimatedContent(
-            targetState = model.value,
-            transitionSpec = { motion.fadeInEffect() togetherWith motion.fadeOutEffect() },
-            label = "chipValue",
-        ) { v ->
-            Text(v, style = ProType.Value, color = valueColor, maxLines = 1, overflow = TextOverflow.Clip)
-        }
+        // Values change in place, no crossfade: auto readings update several times a second and a
+        // fade on each would read as blinking. Tabular figures keep the width steady.
+        Text(model.value, style = ProType.Value, color = valueColor, maxLines = 1, overflow = TextOverflow.Clip)
     }
 }
 

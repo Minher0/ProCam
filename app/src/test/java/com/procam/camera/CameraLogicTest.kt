@@ -193,3 +193,25 @@ class ExposureCheckTest {
         assertEquals(0, out[2])
     }
 }
+
+class SteadyIndexTest {
+    private val iso = listOf(3200, 4000, 5000, 6400, 8000)
+    private fun pick(value: Int, prev: Int?) = Stops.steadyIndex(iso, value, prev) { a, b -> Stops.logDistance(a.toLong(), b.toLong()) }
+
+    @Test fun firstReadingTakesTheNearestStop() {
+        assertEquals(2, pick(5450, null))   // 5450 shows as ISO 5000
+    }
+
+    @Test fun readingsHoveringBetweenTwoStopsDoNotFlicker() {
+        // Midpoint of 5000-6400 is about 5657: values around it keep the stop already shown.
+        var shown = pick(5450, null)
+        for (v in listOf(5600, 5700, 5650, 5750, 5620, 5800)) shown = pick(v, shown)
+        assertEquals(2, shown)
+    }
+
+    @Test fun aClearMoveSwitchesStop() {
+        assertEquals(3, pick(6100, 2))      // well past the midpoint: ISO 6400
+        assertEquals(4, pick(8000, 2))      // jumps over several stops at once
+        assertEquals(2, pick(5300, 3))      // and back down when clearly lower
+    }
+}

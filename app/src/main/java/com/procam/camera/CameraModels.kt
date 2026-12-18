@@ -159,6 +159,27 @@ object Stops {
         return best
     }
 
+    /**
+     * Index of the stop to show for a value the camera keeps changing (auto ISO, speed...): it
+     * stays on [previous] until the value is clearly closer to another stop, a quarter of the gap
+     * past the midpoint. A reading hovering between two stops then no longer flickers.
+     */
+    fun <T : Comparable<T>> steadyIndex(stops: List<T>, value: T, previous: Int?, distance: (T, T) -> Double): Int {
+        val nearest = nearestIndex(stops, value, distance)
+        val prev = previous?.takeIf { it in stops.indices } ?: return nearest
+        if (prev == nearest) return prev
+        val gap = distance(stops[prev], stops[nearest])
+        val margin = distance(stops[prev], value) - distance(stops[nearest], value)
+        return if (margin > gap * 0.25) nearest else prev
+    }
+
+    /** Distance in stops (log2), for ISO and exposure time. */
+    fun logDistance(a: Long, b: Long): Double =
+        abs(log2(a.toDouble().coerceAtLeast(1.0)) - log2(b.toDouble().coerceAtLeast(1.0)))
+
+    /** One-third EV grid for the light meter readout. */
+    val METER_THIRDS: List<Float> = (-15..15).map { it / 3f }
+
     fun nearestIso(stops: List<Int>, iso: Int) =
         nearestIndex(stops, iso) { a, b -> abs(log2(a.toDouble()) - log2(b.toDouble().coerceAtLeast(1.0))) }
 
