@@ -49,7 +49,6 @@ fun SettingsSheet(
     settings: AppSettings,
     onChange: (AppSettings) -> Unit,
     onDismiss: () -> Unit,
-    shutterSoundForced: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -99,15 +98,6 @@ fun SettingsSheet(
                                 icon = {},
                             ) { Text(stringResource(label), style = ProType.Footnote) }
                         }
-                    }
-                }
-                Divider()
-                if (shutterSoundForced) {
-                    // Required by law in this region: say so instead of offering a switch that does nothing.
-                    ToggleRow(stringResource(R.string.settings_sound), stringResource(R.string.settings_sound_forced), true, enabled = false) {}
-                } else {
-                    ToggleRow(stringResource(R.string.settings_sound), stringResource(R.string.settings_sound_detail), settings.shutterSound) {
-                        onChange(settings.copy(shutterSound = it))
                     }
                 }
             }

@@ -31,7 +31,7 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
   - visionneuse plein écran : balayer, zoomer au pincement ou au double toucher, glisser vers le bas pour fermer ;
   - infos de prise de vue, partage, « Ouvrir avec », suppression avec confirmation ;
   - grille de toutes les photos, avec un repère RAW.
-- Pas de son de déclencheur en mode silencieux ou vibreur (sauf obligation légale du pays).
+- Déclencheur silencieux : aucun son, seulement un clignement du viseur et une vibration (désactivable).
 - Interface en anglais et en français.
 
 ## Design

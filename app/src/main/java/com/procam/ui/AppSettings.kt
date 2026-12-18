@@ -12,7 +12,6 @@ data class AppSettings(
     val level: Boolean = true,
     val histogram: Boolean = true,
     val haptics: Boolean = true,
-    val shutterSound: Boolean = true,
     val jpegQuality: Int = 95,
 )
 
@@ -26,7 +25,6 @@ class SettingsStore(context: Context) {
         level = prefs.getBoolean("level", true),
         histogram = prefs.getBoolean("histogram", true),
         haptics = prefs.getBoolean("haptics", true),
-        shutterSound = prefs.getBoolean("shutterSound", true),
         jpegQuality = prefs.getInt("jpegQuality", 95),
     )
 
@@ -38,7 +36,6 @@ class SettingsStore(context: Context) {
             putBoolean("level", s.level)
             putBoolean("histogram", s.histogram)
             putBoolean("haptics", s.haptics)
-            putBoolean("shutterSound", s.shutterSound)
             putInt("jpegQuality", s.jpegQuality)
         }
     }

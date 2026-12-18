@@ -23,7 +23,6 @@ import com.procam.camera.MediaSaver
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.ProControl
 import com.procam.camera.RequestParams
-import com.procam.camera.ShutterSound
 import com.procam.camera.StillSpec
 import com.procam.camera.TimerDelay
 import kotlinx.coroutines.CancellationException
@@ -130,10 +129,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private val engine = CameraEngine(app)
     private val saver = MediaSaver(app)
     private val store = SettingsStore(app)
-    private val sound = ShutterSound(app)
-
-    /** True where the law makes the shutter sound mandatory: the setting cannot turn it off. */
-    val shutterSoundForced: Boolean get() = sound.forced
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -263,7 +258,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     override fun onCleared() {
         engine.release()
-        sound.release()
     }
 
     // endregion
@@ -500,7 +494,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             capturing = true,
             exposure = if (exposureMs >= 500) ExposureClock(SystemClock.uptimeMillis(), exposureMs) else null,
         )
-        sound.play(s.settings.shutterSound)
         _shutterEvents.tryEmit(SystemClock.uptimeMillis())
 
         viewModelScope.launch {

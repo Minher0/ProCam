@@ -172,16 +172,3 @@ class SaveErrorTest {
         assertEquals(null, MediaSaver.reason(null))
     }
 }
-
-class ShutterSoundTest {
-    @Test fun clickIsShortAudibleAndUnclipped() {
-        val s = ShutterSound.clickSamples(48_000)
-        assertEquals((48_000 * 0.13).toInt(), s.size)
-        val peak = s.maxOf { kotlin.math.abs(it.toInt()) }
-        assertTrue("peak=$peak", peak in 8_000 until Short.MAX_VALUE.toInt())
-        // Second curtain: there is energy again around 55 ms after a quieter gap.
-        val gap = s.slice(2_200 until 2_500).maxOf { kotlin.math.abs(it.toInt()) }
-        val second = s.slice(2_640 until 2_900).maxOf { kotlin.math.abs(it.toInt()) }
-        assertTrue("gap=$gap second=$second", second > gap)
-    }
-}

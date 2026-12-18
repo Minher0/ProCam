@@ -76,7 +76,6 @@
     <string name="quality_standard">Standard</string>
     <string name="quality_high">High</string>
     <string name="quality_max">Maximum</string>
-    <string name="settings_sound">Shutter sound</string>
     <string name="settings_feedback">Feedback</string>
     <string name="settings_haptics">Haptics</string>
     <string name="settings_footer">Photos are saved in DCIM/ProCam. The volume buttons also take a photo.</string>
@@ -111,6 +110,4 @@
     <string name="delete_title">Delete this photo?</string>
     <string name="delete_body_both">Both the JPEG and the DNG will be removed from this phone.</string>
     <string name="delete_body_one">It will be removed from this phone.</string>
-    <string name="settings_sound_detail">Silent when the phone is in silent or vibrate mode.</string>
-    <string name="settings_sound_forced">Required by law in your region.</string>
 </resources>

@@ -69,7 +69,6 @@
     <string name="quality_standard">Standard</string>
     <string name="quality_high">Haute</string>
     <string name="quality_max">Maximale</string>
-    <string name="settings_sound">Son du déclencheur</string>
     <string name="settings_feedback">Retours</string>
     <string name="settings_haptics">Vibrations</string>
     <string name="settings_footer">Les photos sont enregistrées dans DCIM/ProCam. Les boutons de volume déclenchent aussi.</string>
@@ -103,6 +102,4 @@
     <string name="delete_title">Supprimer cette photo ?</string>
     <string name="delete_body_both">Le JPEG et le DNG seront supprimés du téléphone.</string>
     <string name="delete_body_one">Elle sera supprimée du téléphone.</string>
-    <string name="settings_sound_detail">Muet quand le téléphone est en silencieux ou vibreur.</string>
-    <string name="settings_sound_forced">Imposé par la loi dans votre pays.</string>
 </resources>
