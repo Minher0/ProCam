@@ -167,4 +167,10 @@
     <string name="settings_report_detail">What this phone declares to apps: sizes, frame rates, stabilization. ProCam builds its menus from it.</string>
     <string name="action_copy">Copy</string>
     <string name="msg_copied">Copied</string>
+    <string name="video_slow_motion">Slow motion</string>
+    <string name="video_slow_off">Off</string>
+    <string name="video_chip_slow">Slow ×%1$d</string>
+    <string name="video_slow_note">Filmed at %1$d fps and played at 30 (%2$d× slower), without sound. Automatic exposure and focus at this rate.</string>
+    <string name="video_high_speed_note">%1$d fps through the camera’s high-speed mode: automatic exposure and focus.</string>
+    <string name="video_pro_high_speed_note">60 fps and slow motion are in Video mode: at those rates this phone allows automatic exposure only.</string>
 </resources>

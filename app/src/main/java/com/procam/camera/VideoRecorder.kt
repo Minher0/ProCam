@@ -69,16 +69,22 @@ object Recorders {
         outputFile: File? = null,
     ): MediaRecorder {
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+        // Slow motion has no sound: it would not match the stretched picture.
+        val withAudio = audio && spec.slowMotion == 0
         try {
-            if (audio) r.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+            if (withAudio) r.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
             r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             if (output != null) r.setOutputFile(output) else r.setOutputFile(outputFile)
             r.setVideoEncodingBitRate(spec.bitRate)
-            r.setVideoFrameRate(spec.fps)
+            if (spec.slowMotion > 0) {
+                // Frames arrive at 120 or 240 per second; the file plays them at 30: slow motion.
+                r.setCaptureRate(spec.slowMotion.toDouble())
+            }
+            r.setVideoFrameRate(spec.fileFps)
             r.setVideoSize(spec.width, spec.height)
             r.setVideoEncoder(if (spec.codec == VideoCodec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
-            if (audio) {
+            if (withAudio) {
                 r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 r.setAudioEncodingBitRate(192_000)
                 r.setAudioSamplingRate(48_000)

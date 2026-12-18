@@ -119,6 +119,8 @@ data class CameraUiState(
     val activeVideo: VideoSpec? = null,
     /** What this camera and the encoders can record: frame rates and codecs per size. */
     val videoSupport: Map<VideoSize, Map<Int, Set<VideoCodec>>> = emptyMap(),
+    /** Slow-motion capture rates (120, 240) and codecs per size; empty in Pro video. */
+    val slowMotionSupport: Map<VideoSize, Map<Int, Set<VideoCodec>>> = emptyMap(),
     val recording: RecordingClock? = null,
 ) {
     val mode: CaptureMode get() = settings.mode
@@ -142,7 +144,13 @@ data class CameraUiState(
     val frameRatio: AspectRatio get() = if (mode.video) activeVideo?.ratio ?: AspectRatio.R16_9 else photoRatio
 
     /** Size of the frames the viewfinder shows, in the shape of what will be recorded when the camera allows. */
-    val previewSize: Size? get() = info?.previewSize(frameRatio)
+    val previewSize: Size?
+        get() {
+            val video = activeVideo
+            // A high-speed session wants the viewfinder at the recording size.
+            if (mode.video && video != null && video.highSpeedFps > 0) return Size(video.width, video.height)
+            return info?.previewSize(frameRatio)
+        }
 
     /** Format that will really be written, given what this lens supports. */
     val effectiveFormat: CaptureFormat
@@ -183,7 +191,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
      * Video sizes / rates / codecs per camera. Declared before [_state]: building the initial state
      * reads it, and Kotlin initialises properties in order (1.6.0 crashed at launch in video mode).
      */
-    private val supportCache = HashMap<String, Map<VideoSize, Map<Int, Set<VideoCodec>>>>()
+    private val supportCache = HashMap<Pair<String, Boolean>, Map<VideoSize, Map<Int, Set<VideoCodec>>>>()
+    private val slowCache = HashMap<String, Map<VideoSize, Map<Int, Set<VideoCodec>>>>()
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
@@ -253,14 +262,27 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     /**
-     * Every size / frame rate / codec this camera and the phone's encoders can record. A rate the
-     * camera's auto-exposure cannot hold is still offered when the sensor can be driven by hand:
-     * ProCam then meters the video itself.
+     * Every size / real-time frame rate / codec this camera and the phone's encoders can record.
+     * A rate the camera's auto-exposure cannot hold is still offered when the sensor can be driven
+     * by hand: ProCam then meters the video itself. In Video (not Pro), a rate the regular stream
+     * cannot reach comes from the high-speed mode when it offers a multiple of it (60 from 120).
      */
-    private fun videoSupportFor(info: CameraInfo) = supportCache.getOrPut(info.id) {
-        info.videoMaxFps.mapValues { (size, max) ->
-            VideoSpec.FRAME_RATES.filter { it <= max && (info.aeSupports(it) || info.manualSensor) }
-                .associateWith { fps -> VideoCodec.entries.filter { EncoderSupport.supports(it, size, fps) }.toSet() }
+    private fun videoSupportFor(info: CameraInfo, pro: Boolean) = supportCache.getOrPut(info.id to pro) {
+        (info.videoMaxFps.keys + info.highSpeedRanges.keys).associateWith { size ->
+            val regular = info.videoMaxFps[size] ?: 0
+            VideoSpec.FRAME_RATES.filter { fps ->
+                (fps <= regular && (info.aeSupports(fps) || info.manualSensor)) ||
+                    (!pro && fps > regular && VideoSpec.highSpeedRateFor(fps, info.highSpeedFixedRates(size)) != null)
+            }.associateWith { fps -> VideoCodec.entries.filter { EncoderSupport.supports(it, size, fps) }.toSet() }
+                .filterValues { it.isNotEmpty() }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    /** Slow-motion rates the high-speed mode offers per size, with the codecs that can take them. */
+    private fun slowMotionSupportFor(info: CameraInfo) = slowCache.getOrPut(info.id) {
+        info.highSpeedRanges.keys.associateWith { size ->
+            info.highSpeedFixedRates(size).filter { it in VideoSpec.SLOW_MOTION_RATES }
+                .associateWith { rate -> VideoCodec.entries.filter { EncoderSupport.supports(it, size, rate) }.toSet() }
                 .filterValues { it.isNotEmpty() }
         }.filterValues { it.isNotEmpty() }
     }
@@ -269,11 +291,21 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private fun withVideo(s: CameraUiState): CameraUiState {
         val info = s.info
         if (info == null || !s.mode.video) return s.copy(activeVideo = null)
-        val support = videoSupportFor(info)
+        val support = videoSupportFor(info, s.mode.pro)
+        val slow = if (s.mode.pro) emptyMap() else slowMotionSupportFor(info)
+        val requested = s.settings.video
         val maxFps = support.mapValues { (_, rates) -> rates.keys.max() }
-        val active = VideoSpec.resolve(s.settings.video, maxFps) { c, v, f -> support[v]?.get(f)?.contains(c) == true }
+        val chosen = requested.takeIf { it.slowMotion > 0 }?.let { VideoSpec.resolveSlowMotion(it, slow) }
+            ?: VideoSpec.resolve(requested.copy(slowMotion = 0), maxFps) { c, v, f -> support[v]?.get(f)?.contains(c) == true }
             ?: VideoSpec(VideoResolution.FHD, 30, VideoCodec.H264)
-        return s.copy(activeVideo = active, videoSupport = support)
+        // Which session records it: high speed for slow motion, and for rates only it can reach.
+        val highSpeed = when {
+            chosen.slowMotion > 0 -> chosen.slowMotion
+            chosen.fps > (info.videoMaxFps[chosen.size] ?: 0) ->
+                VideoSpec.highSpeedRateFor(chosen.fps, info.highSpeedFixedRates(chosen.size)) ?: 0
+            else -> 0
+        }
+        return s.copy(activeVideo = chosen.copy(highSpeedFps = highSpeed), videoSupport = support, slowMotionSupport = slow)
     }
 
     // region lifecycle
@@ -383,7 +415,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private fun isSoftAe(s: CameraUiState): Boolean {
         val info = s.info ?: return false
         val video = s.activeVideo ?: return false
-        if (!s.mode.video || !info.manualSensor || info.aeSupports(video.fps)) return false
+        // High speed is auto-only: the camera meters there.
+        if (!s.mode.video || !info.manualSensor || video.highSpeedFps > 0 || info.aeSupports(video.fps)) return false
         val m = if (s.mode.pro) s.manual else ManualValues()
         return m.iso == null && m.exposureNs == null
     }
@@ -704,7 +737,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         if (s.activeVideo == null || s.recording != null) return
         val orientation = _orientation.value
         val hint = Geometry.jpegOrientation(info.sensorOrientation, orientation, info.isFront)
-        val audio = hasAudioPermission()
+        // Slow motion is silent by design; only real-time video asks for the microphone.
+        val slowMotion = (s.activeVideo?.slowMotion ?: 0) > 0
+        val audio = hasAudioPermission() && !slowMotion
         val takenAt = System.currentTimeMillis()
         val thumb = runCatching { frameSource?.invoke() }.getOrNull()
         _state.value = s.copy(capturing = true)
@@ -735,7 +770,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 pendingVideo = file
                 recordingThumb = thumb?.let { Thumbnail(it, orientation, takenAt) }
                 _state.value = _state.value.copy(capturing = false, recording = RecordingClock(SystemClock.uptimeMillis(), audio))
-                if (!audio) showMessage(R.string.msg_no_audio)
+                if (!audio && !slowMotion) showMessage(R.string.msg_no_audio)
             }
         }
     }

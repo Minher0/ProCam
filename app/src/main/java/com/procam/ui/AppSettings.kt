@@ -52,6 +52,7 @@ class SettingsStore(context: Context) {
             fps = prefs.getInt("videoFps", 30).takeIf { it in VideoSpec.FRAME_RATES } ?: 30,
             codec = enumOr(prefs.getString("videoCodec", null), VideoCodec.HEVC),
             ratio = enumOr(prefs.getString("videoRatio", null), AspectRatio.R16_9),
+            slowMotion = prefs.getInt("videoSlowMotion", 0).takeIf { it in VideoSpec.SLOW_MOTION_RATES } ?: 0,
         ),
         photoRatio = enumOr(prefs.getString("photoRatio", null), AspectRatio.R4_3),
         ois = prefs.getBoolean("ois", true),
@@ -74,6 +75,7 @@ class SettingsStore(context: Context) {
             putInt("videoFps", s.video.fps)
             putString("videoCodec", s.video.codec.name)
             putString("videoRatio", s.video.ratio.name)
+            putInt("videoSlowMotion", s.video.slowMotion)
             putString("photoRatio", s.photoRatio.name)
             putBoolean("ois", s.ois)
             putBoolean("eis", s.eis)

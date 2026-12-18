@@ -15,9 +15,9 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
 |---|---|---|---|
 | ![](app/screenshots/15_video.png) | ![](app/screenshots/16_pro_video_recording.png) | ![](app/screenshots/17_video_format_menu.png) | ![](app/screenshots/18_stabilization_fr.png) |
 
-| Format d'image et mégapixels |
-|---|
-| ![](app/screenshots/19_photo_ratio_fr.png) |
+| Format d'image et mégapixels | Ralenti |
+|---|---|
+| ![](app/screenshots/19_photo_ratio_fr.png) | ![](app/screenshots/20_slow_motion_fr.png) |
 
 | Galerie | Visionneuse et infos | Vérification de l'exposition | Focus peaking |
 |---|---|---|---|
@@ -37,6 +37,7 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
   - correction d'exposition par 1/3 IL.
 - **Vidéo** (modes **Vidéo** et **Vidéo Pro**) :
   - 720p, 1080p ou 4K ; 16:9, 4:3 ou 1:1 ; 24, 25, 30 ou 60 i/s ; H.264 ou H.265. Les combinaisons que le capteur (sa durée d'image minimale pour chaque taille) ou l'encodeur ne savent pas faire sont grisées, et un choix impossible est ramené au plus proche ;
+  - **60 i/s et ralenti par le mode haute vitesse** (mode Vidéo) : quand le téléphone ne donne 60 i/s qu'en haute vitesse, la caméra tourne à 120 i/s et une passe OpenGL ne transmet qu'une image sur deux à l'encodeur, avec ses horodatages (vrai 60 i/s, avec le son) ; ralenti ×4 (120 i/s) ou ×8 (240 i/s), lu à 30 i/s, sans son. Exposition et mise au point automatiques, imposées par Android à ces cadences ;
   - quand l'exposition automatique du téléphone ne suit pas la cadence choisie (certains la plafonnent à 30 i/s), ProCam mesure la lumière et règle ISO et vitesse lui-même (vitesse à 1/(2 × cadence)) ;
   - en Vidéo Pro, les mêmes réglages manuels qu'en photo (ISO, vitesse, balance des blancs, mise au point avec focus peaking), réglables pendant l'enregistrement ; la vitesse s'arrête à 1/cadence (une image ne peut pas durer plus longtemps) ;
   - cadence constante, mise au point continue adaptée à la vidéo, son stéréo AAC 48 kHz (le micro est demandé à la première ouverture d'un mode vidéo ; sans lui, la vidéo est muette et l'app le dit) ;

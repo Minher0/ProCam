@@ -90,6 +90,10 @@ class ScreenshotTest {
             VideoSize(AspectRatio.R16_9, VideoResolution.HD) to 60, VideoSize(AspectRatio.R16_9, VideoResolution.FHD) to 60,
             VideoSize(AspectRatio.R16_9, VideoResolution.UHD) to 30, VideoSize(AspectRatio.R4_3, VideoResolution.FHD) to 30,
         ),
+        highSpeedRanges = mapOf(
+            VideoSize(AspectRatio.R16_9, VideoResolution.FHD) to listOf(30 to 120, 120 to 120),
+            VideoSize(AspectRatio.R16_9, VideoResolution.HD) to listOf(30 to 120, 120 to 120, 30 to 240, 240 to 240),
+        ),
         aeFpsRanges = listOf(Range(15, 30), Range(30, 30), Range(60, 60)),
         hasContinuousVideoAf = true,
         maxAfRegions = 1, maxAeRegions = 1, lensShadingMapAvailable = true,
@@ -106,11 +110,17 @@ class ScreenshotTest {
         )
     }
 
+    private val slowSupport: Map<VideoSize, Map<Int, Set<VideoCodec>>> = mapOf(
+        VideoSize(AspectRatio.R16_9, VideoResolution.FHD) to mapOf(120 to VideoCodec.entries.toSet()),
+        VideoSize(AspectRatio.R16_9, VideoResolution.HD) to mapOf(120 to VideoCodec.entries.toSet(), 240 to VideoCodec.entries.toSet()),
+    )
+
     private fun videoState(mode: CaptureMode, spec: VideoSpec = VideoSpec(VideoResolution.UHD, 30, VideoCodec.HEVC)) =
         baseState(mode, CaptureFormat.RAW_JPEG).copy(
             settings = AppSettings(mode = mode, format = CaptureFormat.RAW_JPEG, video = spec),
             activeVideo = spec,
             videoSupport = videoSupport,
+            slowMotionSupport = if (mode.pro) emptyMap() else slowSupport,
             thumbnail = thumbnail,
         )
 
@@ -496,6 +506,12 @@ class ScreenshotTest {
         // The phone reports OIS applied but drops EIS: the menu says so.
         render(videoState(CaptureMode.PRO_VIDEO), readout = readout.copy(oisApplied = true, eisApplied = false), stabilizationOpen = true)
         captureScreenRoboImage("screenshots/18_stabilization_fr.png")
+    }
+
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun slowMotionMenuFrench() {
+        render(videoState(CaptureMode.VIDEO, VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC, slowMotion = 120, highSpeedFps = 120)), menuOpen = true)
+        captureScreenRoboImage("screenshots/20_slow_motion_fr.png")
     }
 
     @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")

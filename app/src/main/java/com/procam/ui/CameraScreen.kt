@@ -216,8 +216,16 @@ fun CameraScreenContent(
                     onFormat = actions::setFormat,
                     onSettings = { settingsOpen = true },
                     initialMenuOpen = initialFormatMenuOpen,
-                    video = if (state.mode.video) VideoBarState(state.activeVideo, state.videoSupport) else null,
-                    onVideo = { spec -> actions.updateSettings { it.copy(video = spec) } },
+                    video = if (state.mode.video) {
+                        VideoBarState(
+                            active = state.activeVideo,
+                            support = state.videoSupport,
+                            slowMotion = state.slowMotionSupport,
+                            highSpeedInVideoMode = state.mode.pro && state.info?.highSpeedRanges?.isNotEmpty() == true,
+                        )
+                    } else null,
+                    // The session type is ProCam's to choose again from what is asked.
+                    onVideo = { spec -> actions.updateSettings { it.copy(video = spec.copy(highSpeedFps = 0)) } },
                     stabilization = stabilizationState(state, readout),
                     photo = if (state.mode.video) null else PhotoFrameState(
                         ratio = state.photoRatio,

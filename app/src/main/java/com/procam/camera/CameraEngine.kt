@@ -7,6 +7,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -100,6 +101,10 @@ class CameraEngine(context: Context) {
     /** Video modes: the recorder's persistent input surface, part of the session from the start. */
     private var recordSurface: Surface? = null
     private var recorder: MediaRecorder? = null
+    /** High-speed 60 fps: keeps every other camera frame for the encoder. */
+    private var dropper: FrameDropper? = null
+    /** What the camera writes recorded frames to: the recorder's surface, or the dropper's input. */
+    private var cameraRecordTarget: Surface? = null
     private var videoSpec: VideoSpec? = null
     private var recording = false
     /** JPEG size of the stills session, from the chosen aspect ratio. */
@@ -226,6 +231,9 @@ class CameraEngine(context: Context) {
         previewSurface = null
         runCatching { recordSurface?.release() }
         recordSurface = null
+        dropper?.release()
+        dropper = null
+        cameraRecordTarget = null
         sessionFormat = null
     }
 
@@ -263,7 +271,7 @@ class CameraEngine(context: Context) {
         val camInfo = info ?: return
         val preview = previewSurface ?: return
         videoSpec?.let { spec ->
-            createVideoSession(dev, preview, spec)
+            if (spec.highSpeedFps > 0) createHighSpeedSession(dev, preview, spec) else createVideoSession(dev, preview, spec)
             return
         }
         val oldJpeg = jpegReader
@@ -329,6 +337,7 @@ class CameraEngine(context: Context) {
         val surface = MediaCodec.createPersistentInputSurface()
         Recorders.prime(appContext, surface, spec)
         recordSurface = surface
+        cameraRecordTarget = surface
         val outputs = listOf(OutputConfiguration(preview), OutputConfiguration(surface))
         session = suspendCancellableCoroutine { cont ->
             val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
@@ -355,6 +364,62 @@ class CameraEngine(context: Context) {
 
     // endregion
 
+    /**
+     * Constrained high-speed session: the viewfinder and one recording target, both at the video
+     * size. Slow motion writes straight to the recorder; real-time 60 fps goes through a
+     * [FrameDropper] that keeps every other frame of the 120 the camera delivers.
+     */
+    private suspend fun createHighSpeedSession(dev: CameraDevice, preview: Surface, spec: VideoSpec) {
+        runCatching { session?.stopRepeating() }
+        val surface = MediaCodec.createPersistentInputSurface()
+        Recorders.prime(appContext, surface, spec)
+        recordSurface = surface
+        val target = if (spec.slowMotion > 0) {
+            surface
+        } else {
+            FrameDropper(spec.width, spec.height, spec.fps).also { dropper = it }.input
+        }
+        cameraRecordTarget = target
+        val outputs = listOf(OutputConfiguration(preview), OutputConfiguration(target))
+        session = suspendCancellableCoroutine { cont ->
+            dev.createCaptureSession(
+                SessionConfiguration(SessionConfiguration.SESSION_HIGH_SPEED, outputs, executor,
+                    object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            if (cont.isActive) cont.resume(s) else s.close()
+                        }
+
+                        override fun onConfigureFailed(s: CameraCaptureSession) {
+                            if (cont.isActive) cont.resumeWithException(IllegalStateException("High-speed session configuration failed"))
+                        }
+                    }),
+            )
+        }
+        sessionFormat = null
+        awaitingFirstFrame = true
+        startRepeating()
+    }
+
+    /**
+     * High-speed requests: automatic exposure, focus and white balance only (the camera allows
+     * nothing manual at these rates). While recording, the fixed rate on both outputs; otherwise
+     * the viewfinder alone at the variable rate the camera offers for preview.
+     */
+    private fun startHighSpeedRepeating(s: CameraConstrainedHighSpeedCaptureSession, dev: CameraDevice, preview: Surface, spec: VideoSpec) {
+        val camInfo = info ?: return
+        val ranges = camInfo.highSpeedRanges[spec.size].orEmpty()
+        val rate = spec.highSpeedFps
+        val range = if (recording) rate to rate else (ranges.filter { it.second == rate && it.first < rate }.minByOrNull { it.first } ?: (rate to rate))
+        val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+        b.addTarget(preview)
+        if (recording) cameraRecordTarget?.let { b.addTarget(it) }
+        val p = paramsFlow.value.copy(iso = null, exposureNs = null, focusDiopters = null, whiteBalanceK = null, eis = false)
+        apply(b, p, still = false)
+        b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(range.first, range.second))
+        b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        s.setRepeatingBurst(s.createHighSpeedRequestList(b.build()), repeatingCallback, handler)
+    }
+
     /** Everything the phone declares about its cameras and encoders, plus what the last frame used. */
     fun report(currentId: String?): String = CameraReport.build(manager, currentId, lastResult, paramsFlow.value, videoSpec)
 
@@ -371,7 +436,10 @@ class CameraEngine(context: Context) {
         val r = Recorders.create(appContext, surface, spec, audio, orientationHint, output.descriptor.fileDescriptor)
         try {
             r.start()
+            // 60 fps from high speed: the dropper draws into the recorder's surface from now on.
+            dropper?.attach(surface)
         } catch (e: Exception) {
+            runCatching { r.stop() }
             r.release()
             throw e
         }
@@ -386,6 +454,7 @@ class CameraEngine(context: Context) {
         recording = false
         recorder = null
         startRepeating()
+        runCatching { dropper?.detach() }
         val ok = try {
             r.stop()
             true
@@ -410,6 +479,11 @@ class CameraEngine(context: Context) {
     fun triggerAutoFocus() {
         scope.launch {
             val s = session ?: return@launch
+            // High speed: the camera focuses continuously and takes no one-shot triggers.
+            if (s is CameraConstrainedHighSpeedCaptureSession) {
+                startRepeating()
+                return@launch
+            }
             val dev = device ?: return@launch
             val preview = previewSurface ?: return@launch
             val p = paramsFlow.value
@@ -435,9 +509,14 @@ class CameraEngine(context: Context) {
         val dev = device ?: return
         val preview = previewSurface ?: return
         try {
-            val b = dev.createCaptureRequest(if (videoSpec != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW)
+            val spec = videoSpec
+            if (s is CameraConstrainedHighSpeedCaptureSession && spec != null) {
+                startHighSpeedRepeating(s, dev, preview, spec)
+                return
+            }
+            val b = dev.createCaptureRequest(if (spec != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW)
             b.addTarget(preview)
-            if (recording) recordSurface?.let { b.addTarget(it) }
+            if (recording) cameraRecordTarget?.let { b.addTarget(it) }
             apply(b, paramsFlow.value, still = false)
             s.setRepeatingRequest(b.build(), repeatingCallback, handler)
         } catch (e: Exception) {
@@ -508,7 +587,7 @@ class CameraEngine(context: Context) {
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
                 p.evIndex.coerceIn(camInfo.evRange.lower, camInfo.evRange.upper))
             b.set(CaptureRequest.CONTROL_AE_LOCK, p.aeAfLocked)
-            if (video != null) {
+            if (video != null && video.highSpeedFps == 0) {
                 VideoSpec.aeFpsRange(video.fps, camInfo.aeFpsRanges.map { it.lower to it.upper })?.let { (lo, hi) ->
                     b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(lo, hi))
                 }

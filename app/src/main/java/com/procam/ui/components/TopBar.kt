@@ -85,6 +85,10 @@ data class VideoBarState(
     val active: VideoSpec?,
     /** What this camera and the encoders can record: frame rates and codecs per size. */
     val support: Map<VideoSize, Map<Int, Set<VideoCodec>>>,
+    /** Slow-motion rates and codecs per size (empty in Pro video). */
+    val slowMotion: Map<VideoSize, Map<Int, Set<VideoCodec>>> = emptyMap(),
+    /** Pro video on a phone whose 60 fps / slow motion need the auto-only high-speed mode. */
+    val highSpeedInVideoMode: Boolean = false,
 )
 
 /** Shape and pixel count of the next photo, as the camera lists its sizes. */
@@ -420,7 +424,9 @@ private fun TopMenu(
 private fun VideoChip(spec: VideoSpec?, enabled: Boolean, onClick: () -> Unit) {
     val text = spec?.let {
         val ratio = if (it.ratio != AspectRatio.R16_9) " ${it.ratio.label}" else ""
-        "${it.resolution.label}$ratio \u00B7 " + stringResource(R.string.video_fps_value, it.fps)
+        val rate = if (it.slowMotion > 0) stringResource(R.string.video_chip_slow, it.slowFactor)
+        else stringResource(R.string.video_fps_value, it.fps)
+        "${it.resolution.label}$ratio \u00B7 $rate"
     }
         ?: stringResource(R.string.mode_video)
     val description = stringResource(R.string.cd_video_format)
@@ -452,7 +458,11 @@ private fun VideoChip(spec: VideoSpec?, enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun VideoMenuContent(video: VideoBarState, onVideo: (VideoSpec) -> Unit) {
     val spec = video.active ?: return
-    val support = video.support
+    val slow = spec.slowMotion > 0
+    // In slow motion the sizes and codecs on offer are the high-speed ones.
+    val support = if (slow) video.slowMotion.mapValues { (_, rates) -> rates.filterKeys { it == spec.slowMotion } }.filterValues { it.isNotEmpty() }
+    else video.support
+    val rateKey = if (slow) spec.slowMotion else spec.fps
     Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
         MenuLabel(stringResource(R.string.aspect_ratio))
         Segmented(
@@ -472,20 +482,40 @@ private fun VideoMenuContent(video: VideoBarState, onVideo: (VideoSpec) -> Unit)
         Segmented(
             VideoSpec.FRAME_RATES.map { it to 0 }, spec.fps,
             onSelect = { onVideo(spec.copy(fps = it)) },
-            enabled = { support[spec.size]?.containsKey(it) == true },
+            enabled = { !slow && support[spec.size]?.containsKey(it) == true },
         ) { f, _ -> Text(f.toString(), style = ProType.Footnote) }
+        if (video.slowMotion.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            MenuLabel(stringResource(R.string.video_slow_motion))
+            Segmented(
+                (listOf(0) + VideoSpec.SLOW_MOTION_RATES).map { it to 0 }, spec.slowMotion,
+                onSelect = { onVideo(spec.copy(slowMotion = it)) },
+                enabled = { rate -> rate == 0 || video.slowMotion.values.any { it.containsKey(rate) } },
+            ) { rate, _ ->
+                Text(
+                    if (rate == 0) stringResource(R.string.video_slow_off) else "\u00D7${rate / VideoSpec.SLOW_MOTION_PLAYBACK} ($rate)",
+                    style = ProType.Footnote,
+                )
+            }
+        }
         Spacer(Modifier.height(12.dp))
         MenuLabel(stringResource(R.string.video_codec))
         Segmented(
             VideoCodec.entries.map { it to 0 }, spec.codec,
             onSelect = { onVideo(spec.copy(codec = it)) },
-            enabled = { support[spec.size]?.get(spec.fps)?.contains(it) == true },
+            enabled = { support[spec.size]?.get(rateKey)?.contains(it) == true },
         ) { c, _ -> Text(c.label, style = ProType.Footnote) }
         Spacer(Modifier.height(10.dp))
         val mbps = spec.bitRate / 1_000_000.0
         val mbPerMinute = (spec.bitRate / 8.0 * 60 / 1_000_000).roundToInt()
+        val modeNote = when {
+            slow -> stringResource(R.string.video_slow_note, spec.slowMotion, spec.slowFactor) + "\n"
+            spec.highSpeedFps > 0 -> stringResource(R.string.video_high_speed_note, spec.fps) + "\n"
+            video.highSpeedInVideoMode -> stringResource(R.string.video_pro_high_speed_note) + "\n"
+            else -> ""
+        }
         Text(
-            "${spec.width} \u00D7 ${spec.height} \u00B7 " +
+            modeNote + "${spec.width} \u00D7 ${spec.height} \u00B7 " +
                 stringResource(R.string.video_bitrate, mbps.roundToInt(), mbPerMinute) + "\n" +
                 stringResource(if (spec.codec == VideoCodec.HEVC) R.string.video_codec_hevc_detail else R.string.video_codec_h264_detail),
             style = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),

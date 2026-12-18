@@ -172,12 +172,25 @@ class LensCatalog(private val manager: CameraManager) {
             hasPreviewStabilization = Build.VERSION.SDK_INT >= 33 &&
                 CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in eis,
             videoMaxFps = videoMaxFps,
+            highSpeedRanges = highSpeed(map, caps),
             aeFpsRanges = fpsRanges,
             hasContinuousVideoAf = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in afModes,
             maxAfRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0,
             maxAeRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0,
             lensShadingMapAvailable = CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON in shading,
         )
+    }
+
+    /** High-speed video sizes we can name (720p, 1080p...) and their frame-rate ranges. */
+    private fun highSpeed(map: android.hardware.camera2.params.StreamConfigurationMap, caps: Set<Int>): Map<VideoSize, List<Pair<Int, Int>>> {
+        if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO !in caps) return emptyMap()
+        return runCatching {
+            map.highSpeedVideoSizes.orEmpty().mapNotNull { size ->
+                val v = AspectRatio.entries.flatMap { r -> VideoResolution.entries.map { VideoSize(r, it) } }
+                    .firstOrNull { it.width == size.width && it.height == size.height } ?: return@mapNotNull null
+                v to map.getHighSpeedVideoFpsRangesFor(size).map { it.lower to it.upper }
+            }.toMap()
+        }.getOrDefault(emptyMap())
     }
 
     companion object {

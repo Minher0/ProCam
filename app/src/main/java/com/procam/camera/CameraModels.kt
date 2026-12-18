@@ -71,7 +71,21 @@ data class VideoSpec(
     val fps: Int = 30,
     val codec: VideoCodec = VideoCodec.HEVC,
     val ratio: AspectRatio = AspectRatio.R16_9,
+    /** Slow motion: frames captured per second (120, 240), played back at 30. 0 = real time. */
+    val slowMotion: Int = 0,
+    /**
+     * Rate of the camera's high-speed session, 0 for a regular one. Set by ProCam, not chosen:
+     * slow motion, or 60 fps on phones that stream 60 only in high-speed mode (every other frame
+     * of 120 is kept).
+     */
+    val highSpeedFps: Int = 0,
 ) {
+    /** Frame rate of the file: 30 for slow motion, else [fps]. */
+    val fileFps: Int get() = if (slowMotion > 0) SLOW_MOTION_PLAYBACK else fps
+
+    /** Slowdown factor of a slow-motion file (x4 for 120 fps). */
+    val slowFactor: Int get() = if (slowMotion > 0) slowMotion / SLOW_MOTION_PLAYBACK else 1
+
     val size: VideoSize get() = VideoSize(ratio, resolution)
     val width: Int get() = size.width
     val height: Int get() = size.height
@@ -87,14 +101,23 @@ data class VideoSpec(
             val area = VideoSize(AspectRatio.R16_9, resolution).let { it.width.toDouble() * it.height }
             val pixels = width.toDouble() * height / area
             val codecFactor = if (codec == VideoCodec.HEVC) 0.65 else 1.0
-            return (at30 * pixels * (fps / 30.0).pow(0.75) * codecFactor).roundToLong().toInt()
+            return (at30 * pixels * (fileFps / 30.0).pow(0.75) * codecFactor).roundToLong().toInt()
         }
 
-    /** Longest exposure a frame can have at this frame rate. */
-    val frameDurationNs: Long get() = 1_000_000_000L / fps
+    /** Longest exposure a frame can have at the rate the sensor runs. */
+    val frameDurationNs: Long get() = 1_000_000_000L / (if (slowMotion > 0) slowMotion else fps)
 
     companion object {
         val FRAME_RATES = listOf(24, 25, 30, 60)
+        val SLOW_MOTION_RATES = listOf(120, 240)
+        const val SLOW_MOTION_PLAYBACK = 30
+
+        /**
+         * High-speed session rate that gives [fps] in real time by keeping every n-th frame: the
+         * lowest fixed high-speed rate that is a multiple of [fps]. Null if there is none.
+         */
+        fun highSpeedRateFor(fps: Int, fixedRates: List<Int>): Int? =
+            fixedRates.filter { it > fps && it % fps == 0 }.minOrNull()
 
         /**
          * Auto-exposure target range for a constant [fps]: exactly [fps, fps] when offered,
@@ -124,6 +147,27 @@ data class VideoSpec(
                 val max = maxFps[size] ?: continue
                 for (fps in rates) for (codec in codecs) {
                     if (fps <= max && encodes(codec, size, fps)) return VideoSpec(res, fps, codec, ratio)
+                }
+            }
+            return null
+        }
+
+        /**
+         * The slow-motion spec to record. The slowdown (rate) is what was chosen, so it is kept
+         * first: then the requested size and codec when possible, else the other codec, then the
+         * nearest size (same shape first). Another rate only when none has the chosen one. Null
+         * when the camera has no slow motion.
+         */
+        fun resolveSlowMotion(requested: VideoSpec, support: Map<VideoSize, Map<Int, Set<VideoCodec>>>): VideoSpec? {
+            if (support.isEmpty()) return null
+            val sizes = support.keys.sortedWith(
+                compareBy<VideoSize>({ it.ratio != requested.ratio }, { kotlin.math.abs(it.resolution.ordinal - requested.resolution.ordinal) }),
+            )
+            val rates = listOf(requested.slowMotion) + SLOW_MOTION_RATES.filter { it != requested.slowMotion }
+            val codecs = listOf(requested.codec) + VideoCodec.entries.filter { it != requested.codec }
+            for (rate in rates) for (size in sizes) for (codec in codecs) {
+                if (support[size]?.get(rate)?.contains(codec) == true) {
+                    return requested.copy(resolution = size.resolution, ratio = size.ratio, slowMotion = rate, codec = codec)
                 }
             }
             return null
@@ -200,6 +244,8 @@ data class CameraInfo(
      * duration for MediaRecorder (not from the auto-exposure ranges, which some phones cap at 30).
      */
     val videoMaxFps: Map<VideoSize, Int>,
+    /** High-speed video ranges per size (empty without CONSTRAINED_HIGH_SPEED_VIDEO). */
+    val highSpeedRanges: Map<VideoSize, List<Pair<Int, Int>>> = emptyMap(),
     /** Target frame-rate ranges the auto-exposure accepts. */
     val aeFpsRanges: List<Range<Int>>,
     val hasContinuousVideoAf: Boolean,
@@ -224,6 +270,13 @@ data class CameraInfo(
 
     /** Video aspect ratios with at least one recordable size. */
     val videoRatios: List<AspectRatio> get() = AspectRatio.entries.filter { r -> videoMaxFps.keys.any { it.ratio == r } }
+
+    /**
+     * High-speed (constrained) video: for each size, the frame-rate ranges the camera offers,
+     * as (lower, upper). Fixed ones (120, 120) record; variable ones (30, 120) preview.
+     */
+    fun highSpeedFixedRates(size: VideoSize): List<Int> =
+        highSpeedRanges[size].orEmpty().filter { it.first == it.second }.map { it.second }.distinct().sorted()
 
     /** Can the camera's auto-exposure run at [fps]? Otherwise ProCam meters video itself. */
     fun aeSupports(fps: Int): Boolean = VideoSpec.aeFpsRange(fps, aeFpsRanges.map { it.lower to it.upper }) != null

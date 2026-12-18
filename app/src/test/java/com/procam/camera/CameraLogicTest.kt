@@ -290,6 +290,41 @@ class VideoTest {
         assertEquals(16_666_667L, dark.second) // never longer than one frame at 60 fps
     }
 
+    @Test fun sixtyComesFromTheLowestHighSpeedMultiple() {
+        assertEquals(120, VideoSpec.highSpeedRateFor(60, listOf(120, 240)))
+        assertEquals(240, VideoSpec.highSpeedRateFor(60, listOf(240)))
+        assertEquals(null, VideoSpec.highSpeedRateFor(60, listOf(90)))
+        assertEquals(null, VideoSpec.highSpeedRateFor(60, emptyList()))
+    }
+
+    @Test fun slowMotionPlaysAtThirty() {
+        val slow = VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC, slowMotion = 120)
+        assertEquals(30, slow.fileFps)
+        assertEquals(4, slow.slowFactor)
+        assertEquals(8_333_333L, slow.frameDurationNs)
+        // Bits per second of the file: the same as ordinary 1080p30.
+        assertEquals(VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC).bitRate, slow.bitRate)
+        assertEquals(8, VideoSpec(slowMotion = 240).slowFactor)
+    }
+
+    @Test fun slowMotionResolvesToWhatTheHighSpeedModeOffers() {
+        // As this Redmi reports: 1080p up to 120, 720p up to 240.
+        val all = VideoCodec.entries.toSet()
+        val support = mapOf(
+            v(VideoResolution.FHD) to mapOf(120 to all),
+            v(VideoResolution.HD) to mapOf(120 to all, 240 to all),
+        )
+        val want120 = VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC, slowMotion = 120)
+        assertEquals(want120, VideoSpec.resolveSlowMotion(want120, support))
+        // 240 at 1080p does not exist: the rate is kept, the size steps down to 720p.
+        val got = VideoSpec.resolveSlowMotion(want120.copy(slowMotion = 240), support)
+        assertEquals(VideoSpec(VideoResolution.HD, 30, VideoCodec.HEVC, slowMotion = 240), got)
+        // From 4:3, slow motion falls back to the 16:9 high-speed sizes.
+        val fromFourThree = VideoSpec.resolveSlowMotion(want120.copy(ratio = AspectRatio.R4_3), support)
+        assertEquals(AspectRatio.R16_9, fromFourThree?.ratio)
+        assertEquals(null, VideoSpec.resolveSlowMotion(want120, emptyMap()))
+    }
+
     @Test fun durationsReadLikeACameraCounter() {
         assertEquals("00:07", Format.duration(7))
         assertEquals("12:34", Format.duration(754))
