@@ -1,25 +1,55 @@
 name: Release
 
-# Push a tag such as v1.0.1 to build the APK and publish it as a GitHub release.
-# Release notes come from .github/release-notes/<tag>.md.
+# On every push to main, publish a GitHub release for the versionName in app/build.gradle.kts
+# if it does not exist yet (tag vX.Y.Z, APK attached, notes from .github/release-notes/vX.Y.Z.md).
+# To ship a new version: bump versionCode/versionName, add the notes, push to main.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $tag already exists: nothing to publish."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          notes=".github/release-notes/$tag.md"
+          if [ ! -f "$notes" ]; then
+            notes="$RUNNER_TEMP/notes.md"
+            echo "ProCam $version" > "$notes"
+          fi
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
+        if: steps.version.outputs.exists == 'false'
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.version.outputs.exists == 'false'
       - name: Restore signing key (optional)
+        if: steps.version.outputs.exists == 'false'
         env:
           KEYSTORE_BASE64: ${{ secrets.PROCAM_KEYSTORE_BASE64 }}
         run: |
@@ -30,15 +60,19 @@ jobs:
             echo "::warning::No PROCAM_KEYSTORE_BASE64 secret: the APK is signed with a throwaway debug key."
           fi
       - name: Build release APK
+        if: steps.version.outputs.exists == 'false'
         env:
           PROCAM_KEYSTORE_PASSWORD: ${{ secrets.PROCAM_KEYSTORE_PASSWORD }}
           PROCAM_KEY_ALIAS: ${{ secrets.PROCAM_KEY_ALIAS }}
           PROCAM_KEY_PASSWORD: ${{ secrets.PROCAM_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
-      - name: Name the APK after the version
-        run: cp app/build/outputs/apk/release/app-release.apk "ProCam-${GITHUB_REF_NAME#v}.apk"
+        run: |
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "ProCam-${{ steps.version.outputs.version }}.apk"
       - uses: softprops/action-gh-release@v2
+        if: steps.version.outputs.exists == 'false'
         with:
-          name: ProCam ${{ github.ref_name }}
-          body_path: .github/release-notes/${{ github.ref_name }}.md
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ProCam ${{ steps.version.outputs.version }}
+          body_path: ${{ steps.version.outputs.notes }}
           files: ProCam-*.apk

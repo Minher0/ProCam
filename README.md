@@ -40,9 +40,11 @@ Téléchargez le dernier `ProCam-x.y.z.apk` dans les [Releases](https://github.c
 
 ## Publier une version
 
+Tout se fait sur `main` :
+
 1. Monter `versionCode` et `versionName` dans `app/build.gradle.kts`.
 2. Écrire les notes dans `.github/release-notes/vX.Y.Z.md`.
-3. Pousser le tag : `git tag vX.Y.Z && git push origin vX.Y.Z`. Le workflow *Release* compile l'APK et publie la release.
+3. Pousser sur `main`. Le workflow *Release* voit la nouvelle version, compile l'APK et publie la release `vX.Y.Z` avec l'APK. Un push sans changement de version ne publie rien.
 
 Pour que chaque version se mette à jour par-dessus la précédente, l'APK doit toujours être signé avec la même clé. Ajoutez ces secrets dans le dépôt (*Settings › Secrets and variables › Actions*) : `PROCAM_KEYSTORE_BASE64` (le keystore encodé en base64), `PROCAM_KEYSTORE_PASSWORD`, `PROCAM_KEY_ALIAS`, `PROCAM_KEY_PASSWORD`. Sans eux, chaque version est signée avec une clé jetable et il faut désinstaller avant de mettre à jour.
 
