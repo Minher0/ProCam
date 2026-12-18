@@ -194,6 +194,41 @@ class ExposureCheckTest {
     }
 }
 
+class FocusPeakingTest {
+    private fun grey(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+    private val w = 16
+    private val h = 4
+    private fun image(f: (Int) -> Int) = IntArray(w * h) { grey(f(it % w)) }
+    private fun outlined(px: IntArray) = IntArray(px.size).also { FocusPeaking.mask(px, w, h, 0x7F00FF00, it) }.count { it != 0 }
+
+    @Test fun sharpEdgeIsOutlined() {
+        val out = IntArray(w * h)
+        FocusPeaking.mask(image { if (it < 8) 40 else 200 }, w, h, PeakingColor.GREEN.argb, out)
+        for (y in 0 until h) {
+            assertEquals(PeakingColor.GREEN.argb, out[y * w + 7])
+            assertEquals(PeakingColor.GREEN.argb, out[y * w + 8])
+            assertEquals(0, out[y * w + 2])
+            assertEquals(0, out[y * w + 13])
+        }
+    }
+
+    @Test fun defocusedEdgeIsNot() {
+        // The same 160-level step spread over the whole width: about 11 levels per pixel.
+        assertEquals(0, outlined(image { 40 + it * 160 / 15 }))
+    }
+
+    @Test fun flatAreaAndLowNoiseAreNot() {
+        assertEquals(0, outlined(image { 128 }))
+        assertEquals(0, outlined(image { if (it % 2 == 0) 60 else 72 }))
+    }
+
+    @Test fun strengthOfAStepIsItsHeight() {
+        val luma = IntArray(w * h) { if (it % w < 8) 40 else 200 }
+        assertEquals(160, FocusPeaking.strength(luma, w, h, 8, 1))
+        assertEquals(0, FocusPeaking.strength(luma, w, h, 0, 0))
+    }
+}
+
 class SteadyIndexTest {
     private val iso = listOf(3200, 4000, 5000, 6400, 8000)
     private fun pick(value: Int, prev: Int?) = Stops.steadyIndex(iso, value, prev) { a, b -> Stops.logDistance(a.toLong(), b.toLong()) }

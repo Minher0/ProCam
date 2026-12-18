@@ -104,4 +104,10 @@
     <string name="delete_body_one">Elle sera supprimée du téléphone.</string>
     <string name="settings_exposure_check">Vérification de l’exposition</string>
     <string name="settings_exposure_check_detail">Met en surbrillance les zones sous-exposées en bleu et les zones surexposées en rouge pour pouvoir régler correctement l’exposition.</string>
+    <string name="settings_focus_peaking">Focus peaking</string>
+    <string name="settings_focus_peaking_detail">Colore les contours nets pendant la mise au point manuelle en mode Pro.</string>
+    <string name="settings_peaking_color">Couleur</string>
+    <string name="peaking_amber">Ambre</string>
+    <string name="peaking_green">Vert</string>
+    <string name="peaking_magenta">Magenta</string>
 </resources>

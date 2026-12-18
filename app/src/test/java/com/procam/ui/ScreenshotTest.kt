@@ -355,6 +355,70 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/13_exposure_check.png")
     }
 
+    /** A subject in focus (crisp edges) in front of a soft, defocused background. */
+    private fun focusScene(w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF6B7F99.toInt(), 0xFF2E3A2C.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        // Background shapes: soft radial blobs, like out-of-focus lights and foliage.
+        listOf(Triple(0.2f, 0.2f, 0xFFE8D7A0), Triple(0.75f, 0.15f, 0xFF9DB4C9), Triple(0.85f, 0.45f, 0xFF7A9461)).forEach { (x, y, col) ->
+            p.shader = android.graphics.RadialGradient(w * x, h * y, w * 0.16f, intArrayOf(col.toInt(), col.toInt() and 0x00FFFFFF), null, android.graphics.Shader.TileMode.CLAMP)
+            c.drawCircle(w * x, h * y, w * 0.16f, p)
+        }
+        p.shader = null
+        // Subject: a cup with a striped label, sharp.
+        p.color = 0xFFEDE6DA.toInt()
+        c.drawRoundRect(w * 0.22f, h * 0.45f, w * 0.62f, h * 0.8f, w * 0.03f, w * 0.03f, p)
+        p.color = 0xFFB5523B.toInt()
+        for (i in 0 until 4) c.drawRect(w * 0.22f, h * (0.52f + i * 0.06f), w * 0.62f, h * (0.545f + i * 0.06f), p)
+        p.style = android.graphics.Paint.Style.STROKE
+        p.strokeWidth = w * 0.03f
+        p.color = 0xFFEDE6DA.toInt()
+        c.drawArc(w * 0.56f, h * 0.53f, w * 0.74f, h * 0.68f, -90f, 180f, false, p)
+        p.style = android.graphics.Paint.Style.FILL
+        p.color = 0xFF3B2F2A.toInt()
+        c.drawRect(0f, h * 0.8f, w.toFloat(), h.toFloat(), p)
+        return bmp
+    }
+
+    @Test fun focusPeaking() {
+        val (w, h) = 270 to 360
+        val scene = focusScene(w, h)
+        val px = IntArray(w * h).also { scene.getPixels(it, 0, w, 0, 0, w, h) }
+        val out = IntArray(px.size)
+        com.procam.camera.FocusPeaking.mask(px, w, h, com.procam.camera.PeakingColor.AMBER.argb, out)
+        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(out, 0, w, 0, 0, w, h) }
+        val state = baseState(CaptureMode.PRO, CaptureFormat.RAW_JPEG).copy(
+            manual = ManualValues(focusDiopters = 2.5f),
+            activeControl = ProControl.FOCUS,
+            thumbnail = thumbnail,
+        )
+        compose.setContent {
+            ProCamTheme {
+                CameraScreenContent(
+                    state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
+                    onOpenLastPhoto = { _ -> },
+                    viewfinder = { modifier ->
+                        Box(modifier.clipToBounds()) {
+                            androidx.compose.foundation.Image(
+                                scene.asImageBitmap(), null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            com.procam.ui.components.PeakingMask(mask.asImageBitmap())
+                            GridOverlay()
+                        }
+                    },
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("screenshots/14_focus_peaking.png")
+    }
+
     @Test fun permission() {
         compose.setContent { ProCamTheme { PermissionScreen(permanentlyDenied = false, onAllow = {}, onOpenSettings = {}) } }
         compose.waitForIdle()

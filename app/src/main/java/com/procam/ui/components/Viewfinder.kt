@@ -47,12 +47,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
@@ -61,11 +63,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.procam.R
 import com.procam.camera.CaptureMode
 import com.procam.camera.ExposureCheck
+import com.procam.camera.FocusPeaking
 import com.procam.camera.FrameAnalyzer
 import com.procam.camera.FrameStats
 import com.procam.camera.LiveReadout
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.Stops
+import com.procam.camera.ViewfinderShader
 import com.procam.ui.CameraUiState
 import com.procam.ui.CameraViewModel
 import com.procam.ui.theme.Haptic
@@ -124,23 +128,42 @@ fun Viewfinder(
         }
     }
 
-    // Exposure check. Android 13+: an AGSL shader on the preview itself. Older versions, or if the
-    // shader fails to compile: a mask computed ~8 times a second from a small copy of the frame.
+    // Viewfinder assists: exposure check and focus peaking. Android 13+: one AGSL shader on the
+    // preview itself, full resolution, no copy. Older versions, or if the shader fails to compile:
+    // masks computed several times a second from small copies of the frame.
     val exposureCheck = state.settings.exposureCheck
+    val peaking = state.settings.focusPeaking && state.mode == CaptureMode.PRO &&
+        state.manual.focusDiopters != null && state.info?.manualFocus == true
+    val peakingColor = state.settings.peakingColor
     val density = LocalDensity.current
-    val gpuExposureEffect: Any? = remember(density) {
-        if (Build.VERSION.SDK_INT >= 33) {
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    val gpuSupported = remember {
+        Build.VERSION.SDK_INT >= 33 && runCatching { RuntimeShader(ViewfinderShader.AGSL) }.isSuccess
+    }
+    val gpuEffect: Any? = remember(gpuSupported, exposureCheck, peaking, peakingColor, viewSize, density) {
+        if (Build.VERSION.SDK_INT >= 33 && gpuSupported && (exposureCheck || peaking) && viewSize != IntSize.Zero) {
             runCatching {
-                val shader = RuntimeShader(ExposureCheck.AGSL)
-                shader.setFloatUniform("stripe", with(density) { 10.dp.toPx() } * 1.4142f)
-                RenderEffect.createRuntimeShaderEffect(shader, "content")
+                val c = peakingColor.argb
+                RuntimeShader(ViewfinderShader.AGSL).apply {
+                    setFloatUniform("size", viewSize.width.toFloat(), viewSize.height.toFloat())
+                    setFloatUniform("exposure", if (exposureCheck) 1f else 0f)
+                    setFloatUniform("stripe", with(density) { 10.dp.toPx() } * 1.4142f)
+                    setFloatUniform("peaking", if (peaking) 1f else 0f)
+                    setFloatUniform("threshold", FocusPeaking.THRESHOLD)
+                    // About one preview pixel: previews are rarely sharper than 1 px per 0.5 dp.
+                    setFloatUniform("stepPx", with(density) { 0.5.dp.toPx() }.coerceAtLeast(1f))
+                    setFloatUniform(
+                        "peakColor",
+                        ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f, 1f,
+                    )
+                }.let { RenderEffect.createRuntimeShaderEffect(it, "content") }
             }.getOrNull()
         } else null
     }
     var cpuMask by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(texture, exposureCheck, gpuExposureEffect) {
+    LaunchedEffect(texture, exposureCheck, gpuSupported) {
         val tv = texture ?: return@LaunchedEffect
-        if (!exposureCheck || gpuExposureEffect != null) {
+        if (!exposureCheck || gpuSupported) {
             cpuMask = null
             return@LaunchedEffect
         }
@@ -161,6 +184,34 @@ fun Viewfinder(
                     cpuMask = bmp
                 }
                 delay(120)
+            }
+        }
+    }
+    var cpuPeaking by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(texture, peaking, peakingColor, gpuSupported) {
+        val tv = texture ?: return@LaunchedEffect
+        if (!peaking || gpuSupported) {
+            cpuPeaking = null
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val w = 270
+            val h = 360
+            val frame = createBitmap(w, h)
+            val px = IntArray(w * h)
+            val luma = IntArray(w * h)
+            val out = IntArray(w * h)
+            while (isActive) {
+                if (tv.isAvailable && !current.switching) {
+                    tv.getBitmap(frame)
+                    frame.getPixels(px, 0, w, 0, 0, w, h)
+                    val bmp = withContext(Dispatchers.Default) {
+                        FocusPeaking.mask(px, w, h, peakingColor.argb, out, luma)
+                        createBitmap(w, h).apply { setPixels(out, 0, w, 0, 0, w, h) }.asImageBitmap()
+                    }
+                    cpuPeaking = bmp
+                }
+                delay(100)
             }
         }
     }
@@ -281,14 +332,13 @@ fun Viewfinder(
                     texture = this
                 }
             },
-            // GPU exposure check: a shader over the live preview, full resolution, no copy.
             update = { tv ->
-                val effect = if (exposureCheck) gpuExposureEffect else null
-                if (Build.VERSION.SDK_INT >= 31) tv.setRenderEffect(effect as? RenderEffect)
+                if (Build.VERSION.SDK_INT >= 31) tv.setRenderEffect(gpuEffect as? RenderEffect)
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().onSizeChanged { viewSize = it },
         )
-        if (exposureCheck && gpuExposureEffect == null) ExposureMask(cpuMask)
+        if (exposureCheck && !gpuSupported) ExposureMask(cpuMask)
+        if (peaking && !gpuSupported) PeakingMask(cpuPeaking)
 
         AnimatedVisibility(
             visible = state.switching && frozen != null,

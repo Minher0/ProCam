@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import com.procam.camera.CaptureFormat
 import com.procam.camera.CaptureMode
+import com.procam.camera.PeakingColor
 
 data class AppSettings(
     val format: CaptureFormat = CaptureFormat.JPEG,
@@ -13,6 +14,9 @@ data class AppSettings(
     val histogram: Boolean = true,
     /** Red/blue stripes over overexposed/underexposed zones. */
     val exposureCheck: Boolean = false,
+    /** Coloured outlines on the sharp edges while focusing by hand (Pro). */
+    val focusPeaking: Boolean = true,
+    val peakingColor: PeakingColor = PeakingColor.AMBER,
     val haptics: Boolean = true,
     val jpegQuality: Int = 95,
 )
@@ -27,6 +31,8 @@ class SettingsStore(context: Context) {
         level = prefs.getBoolean("level", true),
         histogram = prefs.getBoolean("histogram", true),
         exposureCheck = prefs.getBoolean("exposureCheck", false),
+        focusPeaking = prefs.getBoolean("focusPeaking", true),
+        peakingColor = enumOr(prefs.getString("peakingColor", null), PeakingColor.AMBER),
         haptics = prefs.getBoolean("haptics", true),
         jpegQuality = prefs.getInt("jpegQuality", 95),
     )
@@ -39,6 +45,8 @@ class SettingsStore(context: Context) {
             putBoolean("level", s.level)
             putBoolean("histogram", s.histogram)
             putBoolean("exposureCheck", s.exposureCheck)
+            putBoolean("focusPeaking", s.focusPeaking)
+            putString("peakingColor", s.peakingColor.name)
             putBoolean("haptics", s.haptics)
             putInt("jpegQuality", s.jpegQuality)
         }

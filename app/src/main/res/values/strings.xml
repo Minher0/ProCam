@@ -112,4 +112,10 @@
     <string name="delete_body_one">It will be removed from this phone.</string>
     <string name="settings_exposure_check">Exposure Check</string>
     <string name="settings_exposure_check_detail">Highlights underexposed areas in blue and overexposed areas in red, so you can set the exposure right.</string>
+    <string name="settings_focus_peaking">Focus Peaking</string>
+    <string name="settings_focus_peaking_detail">Outlines the sharp edges in colour while you focus by hand in Pro mode.</string>
+    <string name="settings_peaking_color">Colour</string>
+    <string name="peaking_amber">Amber</string>
+    <string name="peaking_green">Green</string>
+    <string name="peaking_magenta">Magenta</string>
 </resources>

@@ -274,3 +274,16 @@ fun ExposureMask(mask: androidx.compose.ui.graphics.ImageBitmap?, modifier: Modi
         )
     }
 }
+
+/** Focus peaking drawn from a low-resolution edge mask (CPU fallback), scaled up to the viewfinder. */
+@Composable
+fun PeakingMask(mask: androidx.compose.ui.graphics.ImageBitmap?, modifier: Modifier = Modifier) {
+    val m = mask ?: return
+    Canvas(modifier.fillMaxSize()) {
+        drawImage(
+            m,
+            dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+        )
+    }
+}

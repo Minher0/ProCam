@@ -1,7 +1,7 @@
 package com.procam.camera
 
 /**
- * Exposure check: which pixels are clipped. Shared by the GPU shader (Android 13+) and the CPU
+ * Exposure check: which pixels are clipped. Shared by the GPU shader ([ViewfinderShader], Android 13+) and the CPU
  * fallback so both mark exactly the same zones.
  */
 object ExposureCheck {
@@ -12,22 +12,6 @@ object ExposureCheck {
 
     const val RED = 0xFFFF3B30.toInt()
     const val BLUE = 0xFF0A84FF.toInt()
-
-    /** Shader for the viewfinder: diagonal stripes of red or blue over clipped zones. */
-    const val AGSL = """
-        uniform shader content;
-        uniform float stripe;
-        half4 main(float2 p) {
-            float4 c = float4(content.eval(p));
-            float hi = max(c.r, max(c.g, c.b));
-            float luma = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-            if (fract((p.x + p.y) / stripe) < 0.5) {
-                if (hi >= 0.98) return half4(1.0, 0.231, 0.188, 1.0);
-                if (luma <= 0.031) return half4(0.039, 0.518, 1.0, 1.0);
-            }
-            return half4(c);
-        }
-    """
 
     /** Classifies one ARGB pixel: 1 over, -1 under, 0 fine. */
     fun classify(argb: Int): Int {

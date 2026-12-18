@@ -1,5 +1,6 @@
 package com.procam.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,13 +32,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.procam.R
+import com.procam.camera.PeakingColor
 import com.procam.ui.AppSettings
 import com.procam.ui.theme.Haptic
 import com.procam.ui.theme.LocalHaptics
+import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
@@ -51,6 +58,7 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val motion = LocalMotion.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -78,6 +86,28 @@ fun SettingsSheet(
                 ToggleRow(stringResource(R.string.settings_exposure_check), stringResource(R.string.settings_exposure_check_detail), settings.exposureCheck) {
                     onChange(settings.copy(exposureCheck = it))
                 }
+                Divider()
+                ToggleRow(stringResource(R.string.settings_focus_peaking), stringResource(R.string.settings_focus_peaking_detail), settings.focusPeaking) {
+                    onChange(settings.copy(focusPeaking = it))
+                }
+                AnimatedVisibility(settings.focusPeaking, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                        Text(stringResource(R.string.settings_peaking_color), style = ProType.Subhead, color = ProColors.Label2)
+                        Spacer(Modifier.height(8.dp))
+                        val colors = listOf(
+                            PeakingColor.AMBER to R.string.peaking_amber,
+                            PeakingColor.GREEN to R.string.peaking_green,
+                            PeakingColor.MAGENTA to R.string.peaking_magenta,
+                        )
+                        Segmented(colors, settings.peakingColor, onSelect = { onChange(settings.copy(peakingColor = it)) }) { c, label ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).background(Color(c.argb), CircleShape))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(label), style = ProType.Footnote)
+                            }
+                        }
+                    }
+                }
             }
 
             Section(stringResource(R.string.settings_capture)) {
@@ -85,23 +115,8 @@ fun SettingsSheet(
                     Text(stringResource(R.string.settings_quality), style = ProType.Body, color = ProColors.Label)
                     Spacer(Modifier.height(10.dp))
                     val qualities = listOf(90 to R.string.quality_standard, 95 to R.string.quality_high, 100 to R.string.quality_max)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        qualities.forEachIndexed { i, (q, label) ->
-                            SegmentedButton(
-                                selected = settings.jpegQuality == q,
-                                onClick = { onChange(settings.copy(jpegQuality = q)) },
-                                shape = SegmentedButtonDefaults.itemShape(i, qualities.size),
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = ProColors.SafelightDim,
-                                    activeContentColor = ProColors.Safelight,
-                                    activeBorderColor = ProColors.Separator,
-                                    inactiveContainerColor = ProColors.SheetCell,
-                                    inactiveContentColor = ProColors.Label,
-                                    inactiveBorderColor = ProColors.Separator,
-                                ),
-                                icon = {},
-                            ) { Text(stringResource(label), style = ProType.Footnote) }
-                        }
+                    Segmented(qualities, settings.jpegQuality, onSelect = { onChange(settings.copy(jpegQuality = it)) }) { _, label ->
+                        Text(stringResource(label), style = ProType.Footnote)
                     }
                 }
             }
@@ -135,6 +150,38 @@ private fun Section(title: String, content: @Composable () -> Unit) {
             .background(ProColors.SheetCell),
     ) { content() }
     Spacer(Modifier.height(20.dp))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Segmented(
+    options: List<Pair<T, Int>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: @Composable (T, Int) -> Unit,
+) {
+    val haptics = LocalHaptics.current
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, (value, text) ->
+            SegmentedButton(
+                selected = selected == value,
+                onClick = {
+                    if (selected != value) haptics.perform(Haptic.SEGMENT_TICK)
+                    onSelect(value)
+                },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = ProColors.SafelightDim,
+                    activeContentColor = ProColors.Safelight,
+                    activeBorderColor = ProColors.Separator,
+                    inactiveContainerColor = ProColors.SheetCell,
+                    inactiveContentColor = ProColors.Label,
+                    inactiveBorderColor = ProColors.Separator,
+                ),
+                icon = {},
+            ) { label(value, text) }
+        }
+    }
 }
 
 @Composable
