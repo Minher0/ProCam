@@ -25,38 +25,51 @@ object DngFromCamera {
             else -> throw IllegalArgumentException("Sensor is not a Bayer CFA")
         }
 
-        val black = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)?.map { it.toDouble() }?.toDoubleArray()
-            ?: chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { p ->
+        // Every value from the camera is checked (DngValues): this path exists precisely for
+        // phones whose metadata is incomplete, so none of it is trusted blindly.
+        val white = DngValues.whiteLevel(
+            result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL),
+            chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL),
+        )
+        val black = DngValues.blackLevel(
+            white,
+            result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)?.map { it.toDouble() }?.toDoubleArray(),
+            chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { p ->
                 DoubleArray(4) { i -> p.getOffsetForIndex(i % 2, i / 2).toDouble() }
-            }
-            ?: DoubleArray(4) { 64.0 }
-        val white = result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL)
-            ?: chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)
-            ?: 1023
+            },
+        )
 
         val g = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
-        val gains = if (g != null) doubleArrayOf(g.red.toDouble(), (g.greenEven + g.greenOdd) / 2.0, g.blue.toDouble())
-        else doubleArrayOf(2.0, 1.0, 1.6)
-        val neutral = result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT)?.map { it.toDouble() }?.toDoubleArray()
-            ?: doubleArrayOf(gains[1] / gains[0], 1.0, gains[1] / gains[2])
+        val gains = DngValues.gains(
+            g?.let { doubleArrayOf(it.red.toDouble(), (it.greenEven + it.greenOdd) / 2.0, it.blue.toDouble()) },
+        )
+        val neutral = DngValues.neutral(
+            result.get(CaptureResult.SENSOR_NEUTRAL_COLOR_POINT)?.map { it.toDouble() }?.toDoubleArray(),
+            gains,
+        )
 
-        // Prefer the sensor's own calibration; otherwise derive one from this frame's ISP colour matrix.
-        val cm1 = chars.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)?.toArray()
-        val ill1 = chars.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1)?.toInt()
-        val calibrated = cm1 != null && ill1 != null && ill1 != 0
+        // Prefer the sensor's own calibration; otherwise derive one from this frame's ISP colour
+        // matrix; otherwise a generic sRGB-like matrix. The result is always checked.
+        val cm1 = DngValues.matrix(chars.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)?.toArray())
+        val ill1 = DngValues.illuminant(chars.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1)?.toInt())
+        val calibrated = cm1 != null && ill1 != null
+        val identity = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         val colorMatrix1: DoubleArray
         val illuminant1: Int
         if (calibrated) {
             colorMatrix1 = cm1!!
             illuminant1 = ill1!!
         } else {
-            val ccm = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.toArray()
-                ?: doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
-            colorMatrix1 = DngWriter.colorMatrixFromCcm(ccm, gains)
+            val ccm = DngValues.matrix(result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.toArray()) ?: identity
+            colorMatrix1 = DngValues.matrix(runCatching { DngWriter.colorMatrixFromCcm(ccm, gains) }.getOrNull())
+                ?: DngWriter.colorMatrixFromCcm(identity, gains)
             illuminant1 = 21 // D65
         }
-        val cm2 = if (calibrated) chars.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2)?.toArray() else null
-        val ill2 = if (calibrated) chars.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt()?.takeIf { it != 0 } else null
+        val cm2 = if (calibrated) DngValues.matrix(chars.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2)?.toArray()) else null
+        val ill2 = if (calibrated) DngValues.illuminant(chars.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt()) else null
+        val pair = cm2 != null && ill2 != null && ill2 != illuminant1
+        val cal1 = if (calibrated) DngValues.matrix(chars.get(CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM1)?.toArray()) else null
+        val cal2 = if (pair) DngValues.matrix(chars.get(CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM2)?.toArray()) else null
 
         val shading = result.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)?.let { map ->
             // Camera2 channels: 0 R, 1 G on even rows, 2 G on odd rows, 3 B.
@@ -72,6 +85,9 @@ object DngFromCamera {
                     map.getGainFactor(channels[pos], i % map.columnCount, i / map.columnCount)
                 }
             })
+        }?.takeIf { m ->
+            // Only a sane map: at least 2 x 2 points, finite gains between 0.5 and 16.
+            m.rows >= 2 && m.columns >= 2 && m.gains.all { ch -> ch.all { it.isFinite() && it in 0.5f..16f } }
         }
 
         val date = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(takenAt))
@@ -79,37 +95,45 @@ object DngFromCamera {
             width = width, height = height, cfa = cfa,
             blackLevel = black, whiteLevel = white,
             colorMatrix1 = colorMatrix1, illuminant1 = illuminant1,
-            colorMatrix2 = if (ill2 != null) cm2 else null, illuminant2 = if (cm2 != null) ill2 else null,
-            calibration1 = if (calibrated) chars.get(CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM1)?.toArray() else null,
-            calibration2 = if (calibrated && cm2 != null && ill2 != null) chars.get(CameraCharacteristics.SENSOR_CALIBRATION_TRANSFORM2)?.toArray() else null,
+            colorMatrix2 = if (pair) cm2 else null, illuminant2 = if (pair) ill2 else null,
+            calibration1 = cal1,
+            calibration2 = if (cal1 != null) cal2 else null,
             asShotNeutral = neutral,
             orientation = Geometry.exifOrientation(rotation),
             make = Build.MANUFACTURER.replaceFirstChar { it.uppercase() },
             model = Build.MODEL,
             software = "ProCam",
             dateTime = date,
-            iso = result.get(CaptureResult.SENSOR_SENSITIVITY),
-            exposureSeconds = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { it / 1e9 },
-            fNumber = result.get(CaptureResult.LENS_APERTURE)?.toDouble(),
-            focalLength = result.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble(),
+            iso = result.get(CaptureResult.SENSOR_SENSITIVITY)?.takeIf { it in 1..65535 },
+            exposureSeconds = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.takeIf { it > 0 }?.let { it / 1e9 },
+            fNumber = result.get(CaptureResult.LENS_APERTURE)?.toDouble()?.takeIf { it > 0 && it < 100 },
+            focalLength = result.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble()?.takeIf { it > 0 && it < 1000 },
             shading = shading,
             writePixels = { out -> writePixels(image, out) },
         )
     }
 
-    /** Copies the 16-bit samples row by row, dropping any row padding. */
-    private fun writePixels(image: Image, out: OutputStream) {
+    /** Copies the 16-bit samples row by row, dropping any row padding; returns the largest sample. */
+    private fun writePixels(image: Image, out: OutputStream): Int {
         val plane = image.planes[0]
         val buffer = plane.buffer.duplicate()
         val rowBytes = image.width * 2
         val stride = plane.rowStride
         require(plane.pixelStride == 2) { "Unexpected RAW pixel stride ${plane.pixelStride}" }
         val row = ByteArray(rowBytes)
+        var max = 0
         for (y in 0 until image.height) {
             buffer.position(y * stride)
             buffer.get(row, 0, rowBytes)
             out.write(row)
+            var x = 0
+            while (x < rowBytes) {
+                val v = (row[x].toInt() and 0xFF) or ((row[x + 1].toInt() and 0xFF) shl 8)
+                if (v > max) max = v
+                x += 2
+            }
         }
+        return max
     }
 
     private fun ColorSpaceTransform.toArray() = DoubleArray(9) { i -> getElement(i % 3, i / 3).toDouble() }

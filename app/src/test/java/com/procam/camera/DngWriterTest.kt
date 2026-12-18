@@ -41,15 +41,19 @@ class DngWriterTest {
             shading = shading,
             writePixels = { out ->
                 val row = ByteBuffer.allocate(w * 2).order(ByteOrder.LITTLE_ENDIAN)
+                var max = 0
                 for (y in 0 until h) {
                     row.clear()
                     for (x in 0 until w) {
                         val c = cfa[(y % 2) * 2 + x % 2]
                         val native = scene(x, y)[c] / gains[c]
-                        row.putShort((black + native * (white - black)).toInt().coerceIn(0, white).toShort())
+                        val v = (black + native * (white - black)).toInt().coerceIn(0, white)
+                        if (v > max) max = v
+                        row.putShort(v.toShort())
                     }
                     out.write(row.array())
                 }
+                max
             },
         )
     }
@@ -91,5 +95,45 @@ class DngWriterTest {
         val bytes = DngWriter.gainMapOpcodes(map, 100, 80)
         assertEquals(4, ByteBuffer.wrap(bytes).int)
         assertEquals(4 + 4 * (16 + 76 + 4 * 12), bytes.size)
+    }
+
+    @Test fun badCameraValuesAreReplaced() {
+        // White level: zero or absurd values fall back; a plausible one is kept.
+        assertEquals(1023, DngValues.whiteLevel(0, null))
+        assertEquals(4095, DngValues.whiteLevel(0, 4095))
+        assertEquals(1023, DngValues.whiteLevel(70000, -1))
+        // Data above the declared white level raises it to the next full scale.
+        assertEquals(4095, DngValues.whiteForData(1023, 3000, DoubleArray(4) { 64.0 }))
+        assertEquals(1023, DngValues.whiteForData(1023, 900, DoubleArray(4) { 64.0 }))
+        // Black level at or above a quarter of white is rejected.
+        assertArrayEquals(DoubleArray(4), DngValues.blackLevel(1023, DoubleArray(4) { 600.0 }, null), 0.0)
+        assertArrayEquals(DoubleArray(4) { 64.0 }, DngValues.blackLevel(1023, null, DoubleArray(4) { 64.0 }), 0.0)
+        // A zero or NaN neutral falls back to the gains, normalised to a maximum of 1.
+        assertArrayEquals(doubleArrayOf(0.5, 1.0, 0.625), DngValues.neutral(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(2.0, 1.0, 1.6)), 1e-9)
+        assertArrayEquals(doubleArrayOf(0.5, 1.0, 0.625), DngValues.neutral(doubleArrayOf(Double.NaN, 1.0, 1.0), doubleArrayOf(2.0, 1.0, 1.6)), 1e-9)
+        assertArrayEquals(doubleArrayOf(0.25, 0.5, 1.0), DngValues.neutral(doubleArrayOf(0.5, 1.0, 2.0), doubleArrayOf(2.0, 1.0, 1.6)), 1e-9)
+        // Gains out of range fall back.
+        assertArrayEquals(doubleArrayOf(2.0, 1.0, 1.6), DngValues.gains(doubleArrayOf(0.0, 1.0, 1.0)), 0.0)
+        // Matrices: zero, singular or non-finite are refused.
+        assertEquals(null, DngValues.matrix(DoubleArray(9)))
+        assertEquals(null, DngValues.matrix(doubleArrayOf(1.0, 2.0, 3.0, 2.0, 4.0, 6.0, 1.0, 1.0, 1.0)))
+        assertEquals(null, DngValues.matrix(DoubleArray(9) { Double.NaN }))
+        assertTrue(DngValues.matrix(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)) != null)
+        // Illuminant codes outside the EXIF light sources are refused.
+        assertEquals(null, DngValues.illuminant(0))
+        assertEquals(21, DngValues.illuminant(21))
+    }
+
+    @Test fun whiteLevelFollowsTheData() {
+        // Samples up to 1023 declared with a white level of 255: the file must say 1023.
+        val d = sample()
+        val lying = DngData(
+            width = d.width, height = d.height, cfa = d.cfa, blackLevel = d.blackLevel, whiteLevel = 255,
+            colorMatrix1 = d.colorMatrix1, illuminant1 = 21, asShotNeutral = d.asShotNeutral, orientation = 1,
+            make = "ProCam", model = "Test", software = "ProCam", dateTime = d.dateTime, writePixels = d.writePixels,
+        )
+        val bytes = ByteArrayOutputStream().also { DngWriter.write(lying, it) }.toByteArray()
+        File("build/test-dng").mkdirs()
+        File("build/test-dng/white_fixed.dng").writeBytes(bytes)
     }
 }

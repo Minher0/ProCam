@@ -41,9 +41,64 @@ class DngData(
     val focalLength: Double? = null,
     /** Lens shading gains, or null. */
     val shading: ShadingMap? = null,
-    /** Writes height rows of width little-endian 16-bit samples. */
-    val writePixels: (OutputStream) -> Unit,
+    /** Writes height rows of width little-endian 16-bit samples and returns the largest sample. */
+    val writePixels: (OutputStream) -> Int,
 )
+
+/**
+ * Sanity rules for values read from the camera. Some phones publish incomplete or odd metadata
+ * (a zero white level, a zero neutral, a singular matrix); a DNG must never carry those, because
+ * raw converters divide by them. Every rule falls back to a safe, ordinary value.
+ */
+object DngValues {
+    private fun finite(v: Double) = !v.isNaN() && !v.isInfinite()
+
+    /** First candidate white level that is plausible for 16-bit samples, else 10-bit full scale. */
+    fun whiteLevel(vararg candidates: Int?): Int =
+        candidates.firstOrNull { it != null && it in 16..65535 } ?: 1023
+
+    /** Raises the white level when the data goes above it (the camera under-reported its range). */
+    fun whiteForData(white: Int, maxSample: Int, black: DoubleArray): Int {
+        var w = white
+        if (maxSample > w) {
+            w = 1
+            while (w < maxSample) w = w * 2 + 1
+            w = w.coerceAtMost(65535)
+        }
+        val minWhite = (black.maxOrNull() ?: 0.0).toInt() + 16
+        return w.coerceAtLeast(minWhite).coerceAtMost(65535)
+    }
+
+    /** Four black levels below a quarter of the white level, else 0. */
+    fun blackLevel(white: Int, vararg candidates: DoubleArray?): DoubleArray =
+        candidates.firstOrNull { c -> c != null && c.size == 4 && c.all { finite(it) && it >= 0 && it < white / 4.0 } }
+            ?.copyOf() ?: DoubleArray(4)
+
+    /** White-balance gains (R, G, B), each finite and within 0.1..20, else typical daylight gains. */
+    fun gains(g: DoubleArray?): DoubleArray =
+        g?.takeIf { it.size == 3 && it.all { v -> finite(v) && v in 0.1..20.0 } } ?: doubleArrayOf(2.0, 1.0, 1.6)
+
+    /**
+     * AsShotNeutral: three positive finite values, normalised so the largest is 1. From the
+     * camera's neutral point if sane, else from the gains.
+     */
+    fun neutral(point: DoubleArray?, gains: DoubleArray): DoubleArray {
+        val n = point?.takeIf { it.size == 3 && it.all { v -> finite(v) && v > 0.01 && v < 100.0 } }
+            ?: doubleArrayOf(gains[1] / gains[0], 1.0, gains[1] / gains[2])
+        val max = n.maxOrNull()!!
+        return DoubleArray(3) { (n[it] / max).coerceIn(0.01, 1.0) }
+    }
+
+    /** A 3x3 matrix with finite, bounded entries that can be inverted, else null. */
+    fun matrix(m: DoubleArray?): DoubleArray? {
+        if (m == null || m.size != 9 || !m.all { finite(it) && kotlin.math.abs(it) < 100.0 }) return null
+        if (m.all { kotlin.math.abs(it) < 1e-9 }) return null
+        return m.takeIf { runCatching { DngWriter.invert(it) }.isSuccess && DngWriter.invert(it).all { v -> finite(v) } }
+    }
+
+    /** EXIF light source codes the DNG specification accepts for calibration. */
+    fun illuminant(code: Int?): Int? = code?.takeIf { it in 1..24 && it !in 5..8 && it !in 16..16 }
+}
 
 /**
  * Lens shading map: [gains] holds, for each of the four CFA tile positions (row-major), rows x
@@ -74,28 +129,30 @@ object DngWriter {
         require(imageBytes < Int.MAX_VALUE) { "Image too large" }
 
         // Layout: header (8) | pixels | IFD0 | IFD0 values | Exif IFD | Exif values.
+        // The IFDs follow the pixels, so their values can use what the pixels revealed.
         val ifd0Offset = align(8 + imageBytes.toInt())
         val exif = exifEntries(d)
-        val ifd0 = ifd0Entries(d, imageBytes.toInt(), exifOffset = 0)
-        val ifd0Size = ifdSize(ifd0)
+        val ifd0Size = ifdSize(ifd0Entries(d, imageBytes.toInt(), exifOffset = 0, white = d.whiteLevel))
         val exifOffset = ifd0Offset + ifd0Size
-        val ifd0Final = ifd0Entries(d, imageBytes.toInt(), exifOffset)
 
         val header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
         header.put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(ifd0Offset)
         out.write(header.array())
 
         val counting = CountingStream(out)
-        d.writePixels(counting)
+        val maxSample = d.writePixels(counting)
         check(counting.count == imageBytes) { "Pixel writer produced ${counting.count} bytes, expected $imageBytes" }
         repeat(ifd0Offset - 8 - imageBytes.toInt()) { out.write(0) }
 
+        val white = DngValues.whiteForData(d.whiteLevel, maxSample, d.blackLevel)
+        val ifd0Final = ifd0Entries(d, imageBytes.toInt(), exifOffset, white)
+        check(ifdSize(ifd0Final) == ifd0Size)
         out.write(serializeIfd(ifd0Final, ifd0Offset))
         out.write(serializeIfd(exif, exifOffset))
         out.flush()
     }
 
-    private fun ifd0Entries(d: DngData, imageBytes: Int, exifOffset: Int): List<Entry> {
+    private fun ifd0Entries(d: DngData, imageBytes: Int, exifOffset: Int, white: Int): List<Entry> {
         val e = mutableListOf(
             long(254, 0),
             long(256, d.width),
@@ -117,13 +174,14 @@ object DngWriter {
             Entry(33422, BYTE, 4, d.cfa.map { it.toByte() }.toByteArray()),
             long(34665, exifOffset),
             Entry(50706, BYTE, 4, byteArrayOf(1, 4, 0, 0)),
-            Entry(50707, BYTE, 4, byteArrayOf(1, 1, 0, 0)),
+            // Opcode lists need a DNG 1.3 reader.
+            Entry(50707, BYTE, 4, if (d.shading != null) byteArrayOf(1, 3, 0, 0) else byteArrayOf(1, 1, 0, 0)),
             ascii(50708, "${d.make} ${d.model}"),
             Entry(50710, BYTE, 3, byteArrayOf(0, 1, 2)),
             short(50711, 1),
             Entry(50713, SHORT, 2, shorts(2, 2)),
             Entry(50714, RATIONAL, 4, rationals(d.blackLevel, signed = false)),
-            long(50717, d.whiteLevel),
+            long(50717, white),
             Entry(50721, SRATIONAL, 9, rationals(d.colorMatrix1, signed = true)),
             Entry(50728, RATIONAL, 3, rationals(d.asShotNeutral, signed = false)),
             short(50778, d.illuminant1),
