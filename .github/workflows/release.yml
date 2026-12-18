@@ -1,0 +1,44 @@
+name: Release
+
+# Push a tag such as v1.0.1 to build the APK and publish it as a GitHub release.
+# Release notes come from .github/release-notes/<tag>.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore signing key (optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PROCAM_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/procam.jks"
+            echo "PROCAM_KEYSTORE=$RUNNER_TEMP/procam.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No PROCAM_KEYSTORE_BASE64 secret: the APK is signed with a throwaway debug key."
+          fi
+      - name: Build release APK
+        env:
+          PROCAM_KEYSTORE_PASSWORD: ${{ secrets.PROCAM_KEYSTORE_PASSWORD }}
+          PROCAM_KEY_ALIAS: ${{ secrets.PROCAM_KEY_ALIAS }}
+          PROCAM_KEY_PASSWORD: ${{ secrets.PROCAM_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+      - name: Name the APK after the version
+        run: cp app/build/outputs/apk/release/app-release.apk "ProCam-${GITHUB_REF_NAME#v}.apk"
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ProCam ${{ github.ref_name }}
+          body_path: .github/release-notes/${{ github.ref_name }}.md
+          files: ProCam-*.apk

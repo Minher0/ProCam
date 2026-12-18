@@ -34,6 +34,18 @@ Basé sur deux skills :
   - **Élément signature, le cadran gradué** : suit le doigt 1:1, décide au relâcher par la vitesse puis par la position, se cale sur un cran en gardant la vitesse du geste, donne un cran haptique par graduation. En auto, il suit la valeur de la caméra ; le saisir reprend la main exactement sur la valeur affichée.
   - Icônes qui pivotent avec le téléphone (par le chemin le plus court), dernière image gelée et floutée pendant un changement de caméra, déclencheur qui se transforme en carré rouge pendant le retardateur, collimateur qui apparaît depuis 1.25×, menus qui grandissent depuis leur déclencheur, haptique sémantique désactivable.
 
+## Installer
+
+Téléchargez le dernier `ProCam-x.y.z.apk` dans les [Releases](https://github.com/Minher0/ProCam/releases) et ouvrez-le sur le téléphone (Android 10 ou plus récent).
+
+## Publier une version
+
+1. Monter `versionCode` et `versionName` dans `app/build.gradle.kts`.
+2. Écrire les notes dans `.github/release-notes/vX.Y.Z.md`.
+3. Pousser le tag : `git tag vX.Y.Z && git push origin vX.Y.Z`. Le workflow *Release* compile l'APK et publie la release.
+
+Pour que chaque version se mette à jour par-dessus la précédente, l'APK doit toujours être signé avec la même clé. Ajoutez ces secrets dans le dépôt (*Settings › Secrets and variables › Actions*) : `PROCAM_KEYSTORE_BASE64` (le keystore encodé en base64), `PROCAM_KEYSTORE_PASSWORD`, `PROCAM_KEY_ALIAS`, `PROCAM_KEY_PASSWORD`. Sans eux, chaque version est signée avec une clé jetable et il faut désinstaller avant de mettre à jour.
+
 ## Compiler
 
 Prérequis : JDK 17+ et le SDK Android (API 36).
@@ -43,7 +55,7 @@ Prérequis : JDK 17+ et le SDK Android (API 36).
 ./gradlew testDebugUnitTest        # tests unitaires + captures dans app/screenshots/
 ```
 
-L'APK release est signé avec la clé de debug pour s'installer directement. Configurez votre propre `signingConfig` avant de publier.
+En local, l'APK release est signé avec la clé de debug pour s'installer directement.
 
 ## Architecture
 

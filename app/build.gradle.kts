@@ -16,14 +16,26 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        // Stable release key, provided by CI secrets (see .github/workflows/release.yml).
+        System.getenv("PROCAM_KEYSTORE")?.let { path ->
+            create("release") {
+                storeFile = file(path)
+                storePassword = System.getenv("PROCAM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PROCAM_KEY_ALIAS")
+                keyPassword = System.getenv("PROCAM_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so the release APK installs directly.
-            // Replace with your own signingConfig before publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            // The stable release key when CI provides it, otherwise the debug key so the APK
+            // still installs.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
