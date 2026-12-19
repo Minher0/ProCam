@@ -193,4 +193,9 @@
     <string name="settings_auto_update">Rechercher automatiquement</string>
     <string name="settings_auto_update_detail">Deux fois par jour environ, ProCam demande à GitHub s’il existe une nouvelle version. Aucune donnée personnelle n’est envoyée.</string>
     <string name="cd_update_available">Mise à jour disponible</string>
+    <string name="settings_video">Vidéo</string>
+    <string name="settings_gyroflow">Vidéo pour Gyroflow</string>
+    <string name="settings_gyroflow_detail">Coupe les stabilisations optique et électronique pendant l’enregistrement et ajoute au fichier MP4 les mesures du gyroscope et de l’accéléromètre, que Gyroflow lit directement pour stabiliser la vidéo. Sauf ralenti.</string>
+    <string name="stab_locked_gyroflow">Coupée pour Gyroflow (Réglages › Vidéo).</string>
+    <string name="msg_gyroflow_missing">Vidéo enregistrée, mais sans les données de mouvement pour Gyroflow.</string>
 </resources>

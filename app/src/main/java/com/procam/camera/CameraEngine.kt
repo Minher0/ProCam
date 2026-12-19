@@ -108,6 +108,12 @@ class CameraEngine(context: Context) {
     private var cameraRecordTarget: Surface? = null
     private var videoSpec: VideoSpec? = null
     private var recording = false
+    /** Gyroflow mode: the frames' capture results and the motion samples of the current recording. */
+    private var frameLog: ArrayList<FrameRecord>? = null
+    private var motionLog: MotionLog? = null
+    private var gyroflowCamera: GyroflowCamera? = null
+    /** Added to camera timestamps to put them on the sensors' clock (0 with a REALTIME source). */
+    private var cameraClockOffsetNs = 0L
     /** JPEG size of the stills session, from the chosen aspect ratio. */
     private var jpegSize: Size? = null
     /** Last frame's result, for the capability report ("what the camera really does"). */
@@ -220,6 +226,7 @@ class CameraEngine(context: Context) {
         }
         recorder = null
         recording = false
+        takeGyroflow()
         runCatching { session?.close() }
         session = null
         runCatching { device?.close() }
@@ -413,7 +420,7 @@ class CameraEngine(context: Context) {
         val range = if (recording) rate to rate else (ranges.filter { it.second == rate && it.first < rate }.minByOrNull { it.first } ?: (rate to rate))
         val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
         b.addTarget(preview)
-        if (recording) cameraRecordTarget?.let { b.addTarget(it) }
+        if (recording) cameraRecordTarget?.let { b.addTarget(it); b.setTag(RECORDING_TAG) }
         val p = paramsFlow.value.copy(iso = null, exposureNs = null, focusDiopters = null, whiteBalanceK = null, eis = false)
         apply(b, p, still = false)
         b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(range.first, range.second))
@@ -430,7 +437,7 @@ class CameraEngine(context: Context) {
      * Starts recording into [output]. The session already holds the recorder's surface, so this
      * only adds it to the repeating request: no pause in the viewfinder.
      */
-    suspend fun startRecording(output: PendingVideo, audio: Boolean, orientationHint: Int) = withContext(dispatcher) {
+    suspend fun startRecording(output: PendingVideo, audio: Boolean, orientationHint: Int, gyroflow: Boolean = false) = withContext(dispatcher) {
         val spec = videoSpec ?: throw IllegalStateException("Not in a video mode")
         val surface = recordSurface ?: throw IllegalStateException("Camera not ready")
         session ?: throw IllegalStateException("Camera not ready")
@@ -445,13 +452,75 @@ class CameraEngine(context: Context) {
             throw e
         }
         recorder = r
+        // Slow motion retimes the frames in the file: their motion can't be matched to them.
+        if (gyroflow && spec.slowMotion == 0) startMotionLog(spec, orientationHint)
         recording = true
         startRepeating()
     }
 
-    /** Stops the recording. False when the file holds no usable video (stopped too soon). */
-    suspend fun stopRecording(): Boolean = withContext(dispatcher) {
-        val r = recorder ?: return@withContext false
+    private fun startMotionLog(spec: VideoSpec, orientationHint: Int) {
+        val c = characteristics ?: return
+        val pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE) ?: return
+        val active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+        val physical = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return
+        val log = MotionLog(appContext)
+        if (!log.start()) return
+        val realtime = c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+            CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        // An UNKNOWN source counts on the monotonic clock (System.nanoTime), which stops in deep sleep.
+        cameraClockOffsetNs = if (realtime) 0L else SystemClock.elapsedRealtimeNanos() - System.nanoTime()
+        val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        gyroflowCamera = GyroflowCamera(
+            brand = Build.MANUFACTURER,
+            model = Build.MODEL,
+            lensModel = "Camera ${info?.id ?: "?"}" + (focal?.let { " %.2f mm".format(java.util.Locale.US, it) } ?: ""),
+            pixelArrayWidth = pixels.width,
+            pixelArrayHeight = pixels.height,
+            activeWidth = active.width(),
+            activeHeight = active.height(),
+            physicalWidthMm = physical.width,
+            physicalHeightMm = physical.height,
+            sensorOrientation = c.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+            front = c.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT,
+            nominalFps = spec.fps,
+            rotationDegrees = orientationHint,
+        )
+        frameLog = ArrayList()
+        motionLog = log
+    }
+
+    private fun logFrame(result: CaptureResult) {
+        val log = frameLog ?: return
+        val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        log += FrameRecord(
+            timestampNs = ts + cameraClockOffsetNs,
+            exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L,
+            skewNs = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L,
+            zoom = if (Build.VERSION.SDK_INT >= 30) result.get(CaptureResult.CONTROL_ZOOM_RATIO) ?: 1f else 1f,
+            focalMm = result.get(CaptureResult.LENS_FOCAL_LENGTH),
+            iso = result.get(CaptureResult.SENSOR_SENSITIVITY),
+        )
+    }
+
+    /** What the recording that just stopped collected for Gyroflow, once. */
+    private fun takeGyroflow(): GyroflowRecording? {
+        val frames = frameLog
+        val motion = motionLog
+        val camera = gyroflowCamera
+        frameLog = null
+        motionLog = null
+        gyroflowCamera = null
+        motion?.stop()
+        if (frames == null || motion == null || camera == null) return null
+        return GyroflowRecording(frames, motion.gyro, motion.accel, camera)
+    }
+
+    /** How a recording ended: [ok] false when the file holds no usable video (stopped too soon). */
+    class Stopped(val ok: Boolean, val gyroflow: GyroflowRecording?)
+
+    /** Stops the recording. */
+    suspend fun stopRecording(): Stopped = withContext(dispatcher) {
+        val r = recorder ?: return@withContext Stopped(false, takeGyroflow())
         recording = false
         recorder = null
         startRepeating()
@@ -465,7 +534,7 @@ class CameraEngine(context: Context) {
         } finally {
             r.release()
         }
-        ok
+        Stopped(ok, takeGyroflow())
     }
 
     // endregion
@@ -517,7 +586,8 @@ class CameraEngine(context: Context) {
             }
             val b = dev.createCaptureRequest(if (spec != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW)
             b.addTarget(preview)
-            if (recording) cameraRecordTarget?.let { b.addTarget(it) }
+            // Tagged: the results of frames that also went to the recorder, for Gyroflow's frame log.
+            if (recording) cameraRecordTarget?.let { b.addTarget(it); b.setTag(RECORDING_TAG) }
             apply(b, paramsFlow.value, still = false)
             s.setRepeatingRequest(b.build(), repeatingCallback, handler)
         } catch (e: Exception) {
@@ -684,6 +754,7 @@ class CameraEngine(context: Context) {
             }
             results.tryEmit(result)
             lastResult = result
+            if (recording && request.tag == RECORDING_TAG) logFrame(result)
             if (result.get(CaptureResult.CONTROL_AWB_MODE) == CameraMetadata.CONTROL_AWB_MODE_AUTO) {
                 result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.let { lastAutoCcm = it }
                 result.get(CaptureResult.COLOR_CORRECTION_GAINS)?.let { lastAutoGains = it }
@@ -813,6 +884,8 @@ class CameraEngine(context: Context) {
     // endregion
 
     companion object {
+        /** Marks the requests whose frames are recorded. */
+        private const val RECORDING_TAG = "procam.recording"
         /**
          * Auto-exposure range for stills: the widest that still refreshes the viewfinder at up to
          * 30 fps, with a floor of 10 fps when the camera offers one (1/10 s at most, which optical

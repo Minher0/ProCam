@@ -33,7 +33,22 @@ data class AppSettings(
     val ois: Boolean = true,
     /** Electronic stabilisation in the video modes. */
     val eis: Boolean = true,
-)
+    /**
+     * Videos for Gyroflow: optical and electronic stabilisation off while filming, and the
+     * gyroscope and accelerometer samples embedded in the MP4 for Gyroflow to stabilise it.
+     */
+    val gyroflow: Boolean = false,
+) {
+    /** Optical stabilisation as the camera gets it: never while filming for Gyroflow. */
+    fun oisFor(mode: CaptureMode): Boolean = when {
+        mode.video && gyroflow -> false
+        mode == CaptureMode.PHOTO -> true
+        else -> ois
+    }
+
+    /** Electronic stabilisation as the camera gets it. */
+    fun eisFor(mode: CaptureMode): Boolean = eis && !(mode.video && gyroflow)
+}
 
 
 class SettingsStore(context: Context) {
@@ -61,6 +76,7 @@ class SettingsStore(context: Context) {
         photoRatio = enumOr(prefs.getString("photoRatio", null), AspectRatio.R4_3),
         ois = prefs.getBoolean("ois", true),
         eis = prefs.getBoolean("eis", true),
+        gyroflow = prefs.getBoolean("gyroflow", false),
     )
 
     fun save(s: AppSettings) {
@@ -84,6 +100,7 @@ class SettingsStore(context: Context) {
             putString("photoRatio", s.photoRatio.name)
             putBoolean("ois", s.ois)
             putBoolean("eis", s.eis)
+            putBoolean("gyroflow", s.gyroflow)
         }
     }
 

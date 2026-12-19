@@ -403,11 +403,12 @@ private fun stabilizationState(state: CameraUiState, readout: LiveReadout): Stab
     val info = state.info ?: return null
     if (!state.mode.pro && !state.mode.video) return null
     val st = StabilizationState(
-        ois = state.settings.ois.takeIf { info.hasOis },
-        eis = state.settings.eis.takeIf { state.mode.video && (info.hasEis || info.hasPreviewStabilization) },
+        ois = state.settings.oisFor(state.mode).takeIf { info.hasOis },
+        eis = state.settings.eisFor(state.mode).takeIf { state.mode.video && (info.hasEis || info.hasPreviewStabilization) },
         oisApplied = readout.oisApplied,
         eisApplied = readout.eisApplied,
         eisInViewfinder = info.hasPreviewStabilization,
+        gyroflow = state.mode.video && state.settings.gyroflow,
     )
     return st.takeIf { it.ois != null || it.eis != null }
 }

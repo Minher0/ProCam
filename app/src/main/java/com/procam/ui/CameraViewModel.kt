@@ -14,7 +14,11 @@ import com.procam.camera.CameraEngine
 import com.procam.camera.CameraInfo
 import com.procam.camera.CaptureFormat
 import com.procam.camera.CaptureMode
+import com.procam.camera.DescriptorFile
 import com.procam.camera.FlashMode
+import com.procam.camera.GyroflowCapture
+import com.procam.camera.GyroflowMp4
+import com.procam.camera.GyroflowRecording
 import com.procam.camera.FrameStats
 import com.procam.camera.Geometry
 import com.procam.camera.LensOption
@@ -482,9 +486,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             aeAfLocked = s.aeAfLocked,
             video = s.mode.video,
             fps = s.activeVideo?.fps ?: 30,
-            // Photo mode always stabilises; Pro and video follow the switch.
-            ois = s.mode == CaptureMode.PHOTO || s.settings.ois,
-            eis = s.settings.eis,
+            // Photo mode always stabilises; Pro and video follow the switch, and filming for
+            // Gyroflow turns both off.
+            ois = s.settings.oisFor(s.mode),
+            eis = s.settings.eisFor(s.mode),
         ).let { p ->
             // In video no frame can last longer than 1/fps.
             if (s.mode.video && p.exposureNs != null) p.copy(exposureNs = p.exposureNs.coerceAtMost(longest)) else p
@@ -554,7 +559,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         // Photo <-> video changes the preview and the session; so do another video format, the
         // electronic stabilisation (a session parameter) and another photo shape.
         val reopen = before.mode.video != next.mode.video ||
-            (next.mode.video && (before.settings.video != next.video || before.settings.eis != next.eis)) ||
+            (next.mode.video && (before.settings.video != next.video || before.settings.eisFor(next.mode) != next.eisFor(next.mode))) ||
             (!next.mode.video && before.settings.photoRatio != next.photoRatio)
         if (reopen) {
             mutate(push = false) { withVideo(it.copy(switching = true)) }
@@ -798,7 +803,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                     return@withLock
                 }
                 try {
-                    engine.startRecording(file, audio, hint)
+                    engine.startRecording(file, audio, hint, gyroflow = s.settings.gyroflow)
                 } catch (e: CancellationException) {
                     withContext(NonCancellable + Dispatchers.IO) { videoFiles.discard(file) }
                     _state.value = _state.value.copy(capturing = false)
@@ -830,10 +835,22 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         recordingThumb = null
         _state.value = _state.value.copy(recording = null, capturing = true)
         withContext(NonCancellable) {
-            val ok = engine.stopRecording()
+            val stopped = engine.stopRecording()
+            val ok = stopped.ok
+            var motionMissing = false
             withContext(Dispatchers.IO) {
-                if (ok) runCatching { videoFiles.publish(file) } else videoFiles.discard(file)
+                if (ok) {
+                    stopped.gyroflow?.let { motion ->
+                        motionMissing = !runCatching { embedGyroflow(file, motion) }
+                            .onFailure { Log.w(TAG, "Gyroflow track not written", it) }
+                            .getOrDefault(false)
+                    }
+                    runCatching { videoFiles.publish(file) }
+                } else {
+                    videoFiles.discard(file)
+                }
             }
+            if (motionMissing) showMessage(R.string.msg_gyroflow_missing)
             _state.value = _state.value.copy(capturing = false)
             if (ok) {
                 _state.value = _state.value.copy(lastUri = file.uri, thumbnail = thumb ?: _state.value.thumbnail)
@@ -841,6 +858,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 showMessage(R.string.msg_record_too_short)
             }
         }
+    }
+
+    /** Adds the recording's motion to its MP4 for Gyroflow. False when it can't be matched to the frames. */
+    private fun embedGyroflow(file: PendingVideo, motion: GyroflowRecording): Boolean {
+        val mp4 = DescriptorFile(file.descriptor.fileDescriptor)
+        val timing = GyroflowMp4.videoTiming(mp4) ?: return false
+        val messages = GyroflowCapture.messages(timing, motion.frames, motion.gyro, motion.accel, motion.camera) ?: return false
+        return GyroflowMp4.addTrack(mp4, messages, timing)
     }
 
     // endregion

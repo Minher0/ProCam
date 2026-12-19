@@ -113,6 +113,8 @@ data class StabilizationState(
     val oisApplied: Boolean? = null,
     val eisApplied: Boolean? = null,
     val eisInViewfinder: Boolean = false,
+    /** Filming for Gyroflow: both are off and locked (Settings › Video). */
+    val gyroflow: Boolean = false,
 ) {
     val any: Boolean get() = ois == true || eis == true
 }
@@ -561,9 +563,15 @@ private fun StabilizationMenuContent(state: StabilizationState, onChange: (Stabi
     )
     MenuToggle(
         title = stringResource(R.string.stab_ois),
-        detail = stringResource(if (state.ois == null) R.string.stab_unavailable else R.string.stab_ois_detail),
+        detail = stringResource(
+            when {
+                state.ois == null -> R.string.stab_unavailable
+                state.gyroflow -> R.string.stab_locked_gyroflow
+                else -> R.string.stab_ois_detail
+            },
+        ),
         checked = state.ois == true,
-        enabled = state.ois != null,
+        enabled = state.ois != null && !state.gyroflow,
         status = state.ois?.let { applied(it, state.oisApplied) },
         onChange = { onChange(state.copy(ois = it)) },
     )
@@ -573,12 +581,13 @@ private fun StabilizationMenuContent(state: StabilizationState, onChange: (Stabi
             detail = stringResource(
                 when {
                     state.eis == null -> R.string.stab_eis_unavailable
+                    state.gyroflow -> R.string.stab_locked_gyroflow
                     state.eisInViewfinder -> R.string.stab_eis_detail
                     else -> R.string.stab_eis_file_only
                 },
             ),
             checked = state.eis == true,
-            enabled = state.eis != null,
+            enabled = state.eis != null && !state.gyroflow,
             status = state.eis?.let { applied(it, state.eisApplied) },
             onChange = { onChange(state.copy(eis = it)) },
         )

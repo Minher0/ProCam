@@ -128,6 +128,12 @@ fun SettingsSheet(
                 }
             }
 
+            Section(stringResource(R.string.settings_video)) {
+                ToggleRow(stringResource(R.string.settings_gyroflow), stringResource(R.string.settings_gyroflow_detail), settings.gyroflow) {
+                    onChange(settings.copy(gyroflow = it))
+                }
+            }
+
             Section(stringResource(R.string.settings_feedback)) {
                 ToggleRow(stringResource(R.string.settings_haptics), null, settings.haptics) { onChange(settings.copy(haptics = it)) }
             }
