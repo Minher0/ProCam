@@ -73,6 +73,8 @@
     <string name="settings_histogram_detail">Shown in Pro mode</string>
     <string name="settings_capture">Capture</string>
     <string name="settings_quality">JPEG quality</string>
+    <string name="settings_dng_uncompressed">Uncompressed DNG</string>
+    <string name="settings_dng_uncompressed_detail">Same image, files about four times bigger (25 MB instead of 6 MB on phones that compress their DNGs). Only useful for software that cannot open compressed DNGs.</string>
     <string name="quality_standard">Standard</string>
     <string name="quality_high">High</string>
     <string name="quality_max">Maximum</string>

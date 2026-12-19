@@ -23,7 +23,8 @@ data class AppSettings(
     val peakingColor: PeakingColor = PeakingColor.AMBER,
     val haptics: Boolean = true,
     val jpegQuality: Int = 95,
-    /** RAW frames averaged into each DNG (1 = a single frame). */
+    /** Store DNGs uncompressed where the phone compresses them: same data, about four times bigger. */
+    val uncompressedDng: Boolean = false,
     /** Shape of the stills (the JPEG; a DNG keeps the whole sensor). */
     val photoRatio: AspectRatio = AspectRatio.R4_3,
     /** Requested video format; the camera may record a lower one (see VideoSpec.resolve). */
@@ -49,6 +50,7 @@ class SettingsStore(context: Context) {
         peakingColor = enumOr(prefs.getString("peakingColor", null), PeakingColor.AMBER),
         haptics = prefs.getBoolean("haptics", true),
         jpegQuality = prefs.getInt("jpegQuality", 95),
+        uncompressedDng = prefs.getBoolean("uncompressedDng", false),
         video = VideoSpec(
             resolution = enumOr(prefs.getString("videoResolution", null), VideoResolution.FHD),
             fps = prefs.getInt("videoFps", 30).takeIf { it in VideoSpec.FRAME_RATES } ?: 30,
@@ -73,6 +75,7 @@ class SettingsStore(context: Context) {
             putString("peakingColor", s.peakingColor.name)
             putBoolean("haptics", s.haptics)
             putInt("jpegQuality", s.jpegQuality)
+            putBoolean("uncompressedDng", s.uncompressedDng)
             putString("videoResolution", s.video.resolution.name)
             putInt("videoFps", s.video.fps)
             putString("videoCodec", s.video.codec.name)

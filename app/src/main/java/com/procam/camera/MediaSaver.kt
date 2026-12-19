@@ -38,8 +38,11 @@ class MediaSaver(context: Context) {
 
     fun baseName(now: Date = Date()): String = baseNameFor(now)
 
-    /** Saves the frames of one capture and closes their images, whatever happens. */
-    suspend fun save(frames: StillFrames, rotation: Int, takenAt: Long): Saved = withContext(Dispatchers.IO) {
+    /**
+     * Saves the frames of one capture and closes their images, whatever happens. With
+     * [uncompressedDng], a DNG the phone compressed is stored uncompressed (same data, bigger file).
+     */
+    suspend fun save(frames: StillFrames, rotation: Int, takenAt: Long, uncompressedDng: Boolean = false): Saved = withContext(Dispatchers.IO) {
         val name = baseName(Date(takenAt))
         try {
             // JPEG first: it is the file people share, and the cheaper one to get right.
@@ -58,7 +61,7 @@ class MediaSaver(context: Context) {
             var rawError: Throwable? = null
             frames.raw?.let { image ->
                 try {
-                    rawUri = saveDng(frames, image, rotation, takenAt, "$name.dng")
+                    rawUri = saveDng(frames, image, rotation, takenAt, "$name.dng", uncompressedDng)
                 } catch (e: Exception) {
                     Log.e(TAG, "DNG save failed", e)
                     rawError = e
@@ -79,9 +82,11 @@ class MediaSaver(context: Context) {
     /**
      * Android's DngCreator first (it knows every vendor tag), on the physical sensor's
      * characteristics then the logical camera's. Some phones omit calibration metadata that
-     * DngCreator insists on; ProCam then writes the DNG itself ([DngWriter]).
+     * DngCreator insists on; ProCam then writes the DNG itself ([DngWriter], never compressed).
+     * Some phones' DngCreator compresses the image (lossless JPEG); with [uncompressed], its file
+     * keeps every tag and gets the camera's samples as they are instead ([DngUncompressed]).
      */
-    private fun saveDng(frames: StillFrames, image: Image, rotation: Int, takenAt: Long, displayName: String): Uri {
+    private fun saveDng(frames: StillFrames, image: Image, rotation: Int, takenAt: Long, displayName: String, uncompressed: Boolean): Uri {
         val candidates = listOfNotNull(frames.physicalCharacteristics, frames.characteristics).distinct()
         for (chars in candidates) {
             try {
@@ -91,7 +96,15 @@ class MediaSaver(context: Context) {
                     dng.setOrientation(Geometry.exifOrientation(rotation))
                     dng.writeImage(out, image)
                 }
-                return insert(displayName, MIME_DNG, takenAt) { stream -> out.writeTo(stream) }
+                val header = if (uncompressed) DngUncompressed.header(out.toByteArray(), image.width, image.height) else null
+                if (header == null) return insert(displayName, MIME_DNG, takenAt) { stream -> out.writeTo(stream) }
+                return insert(displayName, MIME_DNG, takenAt) { stream ->
+                    BufferedOutputStream(stream, 1 shl 20).let { buffered ->
+                        buffered.write(header)
+                        DngFromCamera.writePixels(image, buffered)
+                        buffered.flush()
+                    }
+                }
             } catch (e: IllegalArgumentException) {
                 Log.w(TAG, "DngCreator refused this camera, falling back to ProCam's writer", e)
             } catch (e: IllegalStateException) {

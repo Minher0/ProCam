@@ -122,6 +122,10 @@ fun SettingsSheet(
                         Text(stringResource(label), style = ProType.Footnote)
                     }
                 }
+                Divider()
+                ToggleRow(stringResource(R.string.settings_dng_uncompressed), stringResource(R.string.settings_dng_uncompressed_detail), settings.uncompressedDng) {
+                    onChange(settings.copy(uncompressedDng = it))
+                }
             }
 
             Section(stringResource(R.string.settings_feedback)) {

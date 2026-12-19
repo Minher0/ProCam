@@ -138,7 +138,7 @@ object DngFromCamera {
     }
 
     /** Copies the 16-bit samples row by row, dropping any row padding; returns the largest sample. */
-    private fun writePixels(image: Image, out: OutputStream): Int {
+    fun writePixels(image: Image, out: OutputStream): Int {
         val plane = image.planes[0]
         val buffer = plane.buffer.duplicate()
         val rowBytes = image.width * 2

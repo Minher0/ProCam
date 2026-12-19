@@ -720,7 +720,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             _state.value = _state.value.copy(capturing = false, exposure = null)
             if (thumb != null) _state.value = _state.value.copy(thumbnail = Thumbnail(thumb, orientation, takenAt))
             val saved = try {
-                saver.save(frames, rotation, takenAt)
+                saver.save(frames, rotation, takenAt, s.settings.uncompressedDng)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

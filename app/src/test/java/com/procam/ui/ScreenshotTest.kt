@@ -548,7 +548,8 @@ class ScreenshotTest {
         captureScreenRoboImage("screenshots/21_update_fr.png")
     }
 
-    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    // Tall enough to show the whole sheet, the update section at the bottom included.
+    @Config(qualifiers = "fr-w411dp-h1400dp-xxhdpi")
     @Test fun settingsWithUpdateFrench() {
         val update = com.procam.update.UpdateUi("1.8.0", com.procam.update.UpdateState.Available(release), autoCheck = true)
         compose.setContent {

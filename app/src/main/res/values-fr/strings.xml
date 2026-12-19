@@ -66,6 +66,8 @@
     <string name="settings_histogram_detail">Affiché en mode Pro</string>
     <string name="settings_capture">Prise de vue</string>
     <string name="settings_quality">Qualité JPEG</string>
+    <string name="settings_dng_uncompressed">DNG non compressé</string>
+    <string name="settings_dng_uncompressed_detail">Même image, fichiers environ quatre fois plus lourds (25 Mo au lieu de 6 sur les téléphones qui compressent leurs DNG). Utile seulement pour un logiciel qui n’ouvre pas les DNG compressés.</string>
     <string name="quality_standard">Standard</string>
     <string name="quality_high">Haute</string>
     <string name="quality_max">Maximale</string>
