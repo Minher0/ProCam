@@ -84,6 +84,8 @@ class NightShot(
     val characteristics: CameraCharacteristics,
     val physicalCharacteristics: CameraCharacteristics?,
     val plan: NightPlan,
+    /** Formats asked for whose images the camera dropped: saved without them. */
+    val lost: List<CaptureFormat> = emptyList(),
 ) {
     fun close() {
         runCatching { rawReference?.close() }
@@ -952,16 +954,22 @@ class CameraEngine(context: Context) {
             flash = FlashMode.OFF,
             focusDiopters = focus.takeIf { camInfo.manualFocus },
         )
-        val requests = List(plan.frames) {
+        // One output per request, RAW and YUV taking turns: some cameras (Xiaomi's) accept both
+        // full-size streams in the session but drop the YUV image of a request that has both.
+        val outputs = listOfNotNull(raw, yuv)
+        val requests = List(plan.frames * outputs.size) { i ->
+            val target = outputs[i % outputs.size]
             dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(preview)
-                raw?.let { r -> addTarget(r.surface) }
-                yuv?.let { r -> addTarget(r.surface) }
-                apply(this, p, still = true, raw = raw != null)
+                addTarget(target.surface)
+                setTag(if (target === raw) NIGHT_RAW_TAG else NIGHT_YUV_TAG)
+                apply(this, p, still = true, raw = target === raw)
                 // The same colour in every frame, or the merge would blend two white balances.
                 set(CaptureRequest.CONTROL_AWB_LOCK, true)
             }.build()
         }
+        /** Frames taken, counting a RAW and its YUV as one. */
+        fun framesTaken(requestsDone: Int) = (requestsDone + outputs.size - 1) / outputs.size
 
         // Images, plus a wake-up (Unit) whenever the camera says a frame's image won't come.
         val frames = kotlinx.coroutines.channels.Channel<Any>(capacity = kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -977,13 +985,13 @@ class CameraEngine(context: Context) {
             s.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                     first.complete(result)
-                    onProgress(taken.incrementAndGet(), mergedFrames.get(), plan.frames)
+                    onProgress(framesTaken(taken.incrementAndGet()), mergedFrames.get(), plan.frames)
                 }
 
                 override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
                     if (!failure.wasImageCaptured()) {
-                        if (raw != null) expectedRaw.decrementAndGet()
-                        if (yuv != null) expectedYuv.decrementAndGet()
+                        if (request.tag == NIGHT_RAW_TAG) expectedRaw.decrementAndGet()
+                        if (request.tag == NIGHT_YUV_TAG) expectedYuv.decrementAndGet()
                     }
                     taken.incrementAndGet()
                     frames.trySend(Unit)
@@ -1038,9 +1046,10 @@ class CameraEngine(context: Context) {
                             yuv?.let { drainNight(it) }
                         }
                         val done = minOf(if (rawMerge != null) rawCount else Int.MAX_VALUE, if (yuvMerge != null) yuvCount else Int.MAX_VALUE)
-                        if (mergedFrames.getAndSet(done) != done) onProgress(taken.get(), done, plan.frames)
+                        if (mergedFrames.getAndSet(done) != done) onProgress(framesTaken(taken.get()), done, plan.frames)
                     }
-                    if ((rawMerge != null && rawCount == 0) || (yuvMerge != null && yuvCount == 0)) {
+                    // One format may come out empty (its images all dropped): the other is still saved.
+                    if (rawCount == 0 && yuvCount == 0) {
                         throw IllegalStateException("Night burst: the camera delivered no image (RAW $rawCount, YUV $yuvCount)")
                     }
                 } catch (e: Throwable) {
@@ -1049,11 +1058,15 @@ class CameraEngine(context: Context) {
                 }
                 Triple(rawMerge?.takeIf { it.frames > 0 }, yuvMerge?.takeIf { it.frames > 0 }, reference)
             }
+            val lost = buildList {
+                if (raw != null && shot.first == null) add(CaptureFormat.RAW)
+                if (yuv != null && shot.second == null) add(CaptureFormat.JPEG)
+            }
             val result = first.await()
             val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
                 ?.takeIf { it != camInfo.id }
                 ?.let { id -> runCatching { manager.getCameraCharacteristics(id) }.getOrNull() }
-            NightShot(shot.first, shot.third, shot.second, result, chars, physical, plan)
+            NightShot(shot.first, shot.third, shot.second, result, chars, physical, plan, lost)
         } finally {
             nightSink = null
             frames.close()
@@ -1117,6 +1130,9 @@ class CameraEngine(context: Context) {
          * the burst's later images.
          */
         private const val NIGHT_BUFFERS = 8
+        /** Which output a night request fills. */
+        private const val NIGHT_RAW_TAG = "procam.night.raw"
+        private const val NIGHT_YUV_TAG = "procam.night.yuv"
         /** Beyond a frame's exposure, how long a night burst waits for it. */
         private const val NIGHT_FRAME_WAIT_MS = 5_000L
         /** Marks the requests whose frames are recorded. */

@@ -808,6 +808,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             if (thumb != null && saved.any != null) _state.value = _state.value.copy(thumbnail = Thumbnail(thumb, orientation, takenAt))
             saved.any?.let { _state.value = _state.value.copy(lastUri = it) }
             reportSave(saved)
+            if (saved.jpegError == null && saved.rawError == null && saved.any != null) {
+                when {
+                    CaptureFormat.JPEG in shot.lost -> showMessage(R.string.msg_night_jpeg_lost)
+                    CaptureFormat.RAW in shot.lost -> showMessage(R.string.msg_night_raw_lost)
+                }
+            }
         }
     }
 
