@@ -235,6 +235,8 @@ data class CameraInfo(
     /** 35 mm equivalent focal lengths of the physical lenses behind a logical camera. */
     val physicalEquivalentFocals: List<Float>,
     val hasOis: Boolean,
+    /** The camera reports where its stabilised lens is, sample by sample (STATISTICS_OIS_SAMPLES). */
+    val hasOisData: Boolean = false,
     /** Electronic (video) stabilisation: CONTROL_VIDEO_STABILIZATION_MODE_ON. */
     val hasEis: Boolean,
     /** Stabilisation that also steadies the viewfinder (Android 13+, PREVIEW_STABILIZATION). */
@@ -305,6 +307,8 @@ data class RequestParams(
     val ois: Boolean = true,
     /** Electronic stabilisation, video only (when the camera has it). */
     val eis: Boolean = false,
+    /** Report the lens's OIS shifts with each frame (filming for Gyroflow with OIS on). */
+    val oisData: Boolean = false,
 ) {
     val manualExposure: Boolean get() = iso != null && exposureNs != null
 }

@@ -56,4 +56,6 @@ class GyroflowRecording(
     val gyro: MotionSeries,
     val accel: MotionSeries,
     val camera: GyroflowCamera,
+    /** Lens OIS shifts in active-array pixels (x, y), when OIS stayed on and the camera reported them. */
+    val ois: MotionSeries? = null,
 )

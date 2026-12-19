@@ -113,8 +113,10 @@ data class StabilizationState(
     val oisApplied: Boolean? = null,
     val eisApplied: Boolean? = null,
     val eisInViewfinder: Boolean = false,
-    /** Filming for Gyroflow: both are off and locked (Settings › Video). */
+    /** Filming for Gyroflow: EIS is off and locked (Settings › Video); so is OIS unless [oisRecorded]. */
     val gyroflow: Boolean = false,
+    /** The camera reports the lens's OIS movements: filming for Gyroflow, OIS can stay on. */
+    val oisRecorded: Boolean = false,
 ) {
     val any: Boolean get() = ois == true || eis == true
 }
@@ -566,12 +568,13 @@ private fun StabilizationMenuContent(state: StabilizationState, onChange: (Stabi
         detail = stringResource(
             when {
                 state.ois == null -> R.string.stab_unavailable
+                state.gyroflow && state.oisRecorded -> R.string.stab_ois_gyroflow
                 state.gyroflow -> R.string.stab_locked_gyroflow
                 else -> R.string.stab_ois_detail
             },
         ),
         checked = state.ois == true,
-        enabled = state.ois != null && !state.gyroflow,
+        enabled = state.ois != null && (!state.gyroflow || state.oisRecorded),
         status = state.ois?.let { applied(it, state.oisApplied) },
         onChange = { onChange(state.copy(ois = it)) },
     )

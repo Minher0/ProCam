@@ -492,8 +492,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             fps = s.activeVideo?.fps ?: 30,
             // Photo mode always stabilises; Pro and video follow the switch, and filming for
             // Gyroflow turns both off.
-            ois = s.settings.oisFor(s.mode),
+            ois = s.settings.oisFor(s.mode, info?.hasOisData == true),
             eis = s.settings.eisFor(s.mode),
+            oisData = s.mode.video && s.settings.gyroflow && info?.hasOisData == true && s.settings.ois,
         ).let { p ->
             // In video no frame can last longer than 1/fps.
             if (s.mode.video && p.exposureNs != null) p.copy(exposureNs = p.exposureNs.coerceAtMost(longest)) else p
@@ -869,7 +870,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private fun embedGyroflow(file: PendingVideo, motion: GyroflowRecording): Boolean {
         val mp4 = DescriptorFile(file.descriptor.fileDescriptor)
         val timing = GyroflowMp4.videoTiming(mp4) ?: return false
-        val messages = GyroflowCapture.messages(timing, motion.frames, motion.gyro, motion.accel, motion.camera) ?: return false
+        val messages = GyroflowCapture.messages(timing, motion.frames, motion.gyro, motion.accel, motion.camera, motion.ois) ?: return false
         return GyroflowMp4.addTrack(mp4, messages, timing)
     }
 

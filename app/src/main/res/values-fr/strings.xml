@@ -198,4 +198,5 @@
     <string name="settings_gyroflow_detail">Coupe les stabilisations optique et électronique pendant l’enregistrement et ajoute au fichier MP4 les mesures du gyroscope et de l’accéléromètre, que Gyroflow lit directement pour stabiliser la vidéo. Le ralenti et le 60 i/s du mode haute vitesse ne sont alors pas proposés.</string>
     <string name="stab_locked_gyroflow">Coupée pour Gyroflow (Réglages › Vidéo).</string>
     <string name="msg_gyroflow_missing">Vidéo enregistrée, mais sans les données de mouvement pour Gyroflow.</string>
+    <string name="stab_ois_gyroflow">Ses mouvements sont enregistrés pour que Gyroflow les annule.</string>
 </resources>

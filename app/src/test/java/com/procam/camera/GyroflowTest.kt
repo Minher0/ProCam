@@ -177,7 +177,13 @@ class GyroflowTest {
             val first = 7_000_000_000L
             val frames = (0 until timing.frames + 5).map { FrameRecord(first + (timing.timeUs(minOf(it, timing.frames - 1)) * 1000).toLong() + if (it >= timing.frames) it * 33_333_333L else 0L, 8_000_000L, 18_000_000L, 1f, 6.14f, 200) }
             val (gyro, accel) = motion(first - 500_000_000L, timing.durationUs / 1e6 + 1.0, 400)
-            val messages = GyroflowCapture.messages(timing, frames, gyro, accel, camera)!!
+            val ois = MotionSeries()
+            var t = first - 100_000_000L
+            while (t < first + (timing.durationUs * 1000).toLong()) {
+                ois.add(t, 2.5f, -1.5f, 0f)
+                t += 2_000_000L
+            }
+            val messages = GyroflowCapture.messages(timing, frames, gyro, accel, camera, ois)!!
             assertTrue(GyroflowMp4.addTrack(file, messages, timing))
         }
     }

@@ -200,6 +200,8 @@ class LensCatalog(private val manager: CameraManager) {
             equivalentFocal = equivalent,
             physicalEquivalentFocals = physicalFocals,
             hasOis = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in ois,
+            hasOisData = CameraMetadata.STATISTICS_OIS_DATA_MODE_ON in
+                c.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES)?.toSet().orEmpty(),
             hasEis = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in eis,
             hasPreviewStabilization = Build.VERSION.SDK_INT >= 33 &&
                 CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in eis,

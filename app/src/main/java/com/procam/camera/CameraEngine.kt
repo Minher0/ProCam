@@ -110,6 +110,8 @@ class CameraEngine(context: Context) {
     private var recording = false
     /** Gyroflow mode: the frames' capture results and the motion samples of the current recording. */
     private var frameLog: ArrayList<FrameRecord>? = null
+    /** Lens OIS shifts (active-array pixels) during the recording, when the camera reports them. */
+    private var oisLog: MotionSeries? = null
     private var motionLog: MotionLog? = null
     private var gyroflowCamera: GyroflowCamera? = null
     /** Added to camera timestamps to put them on the sensors' clock (0 with a REALTIME source). */
@@ -486,6 +488,7 @@ class CameraEngine(context: Context) {
             rotationDegrees = orientationHint,
         )
         frameLog = ArrayList()
+        oisLog = MotionSeries()
         motionLog = log
     }
 
@@ -500,6 +503,12 @@ class CameraEngine(context: Context) {
             focalMm = result.get(CaptureResult.LENS_FOCAL_LENGTH),
             iso = result.get(CaptureResult.SENSOR_SENSITIVITY),
         )
+        // Each result carries the OIS samples since the previous one; keep each sample once.
+        val ois = oisLog ?: return
+        result.get(CaptureResult.STATISTICS_OIS_SAMPLES)?.forEach { sample ->
+            val t = sample.timestamp + cameraClockOffsetNs
+            if (ois.size == 0 || t > ois.t[ois.size - 1]) ois.add(t, sample.xshift, sample.yshift, 0f)
+        }
     }
 
     /** What the recording that just stopped collected for Gyroflow, once. */
@@ -507,12 +516,14 @@ class CameraEngine(context: Context) {
         val frames = frameLog
         val motion = motionLog
         val camera = gyroflowCamera
+        val ois = oisLog
+        oisLog = null
         frameLog = null
         motionLog = null
         gyroflowCamera = null
         motion?.stop()
         if (frames == null || motion == null || camera == null) return null
-        return GyroflowRecording(frames, motion.gyro, motion.accel, camera)
+        return GyroflowRecording(frames, motion.gyro, motion.accel, camera, ois?.takeIf { it.size > 0 })
     }
 
     /** How a recording ended: [ok] false when the file holds no usable video (stopped too soon). */
@@ -714,6 +725,11 @@ class CameraEngine(context: Context) {
         if (camInfo.hasOis) {
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
                 if (p.ois) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+        }
+        // For Gyroflow: where the stabilised lens was during each frame, so the shift can be undone.
+        if (camInfo.hasOisData) {
+            b.set(CaptureRequest.STATISTICS_OIS_DATA_MODE,
+                if (p.oisData) CameraMetadata.STATISTICS_OIS_DATA_MODE_ON else CameraMetadata.STATISTICS_OIS_DATA_MODE_OFF)
         }
         if (camInfo.hasEis || camInfo.hasPreviewStabilization) {
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, when {

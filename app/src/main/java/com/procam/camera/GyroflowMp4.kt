@@ -339,6 +339,7 @@ object GyroflowCapture {
         gyro: MotionSeries,
         accel: MotionSeries,
         camera: GyroflowCamera,
+        ois: MotionSeries? = null,
     ): List<ByteArray>? {
         if (frames.isEmpty() || gyro.size < 2) return null
         val sorted = frames.sortedBy { it.timestampNs }
@@ -357,6 +358,9 @@ object GyroflowCapture {
         val accelNow = FloatArray(3)
         val out = ArrayList<ByteArray>(n)
         var g = java.util.Arrays.binarySearch(gyro.t, 0, gyro.size, starts[0] - MOTION_MARGIN_NS).let { if (it < 0) -it - 1 else it }
+        var o = ois?.let { series -> java.util.Arrays.binarySearch(series.t, 0, series.size, starts[0] - MOTION_MARGIN_NS).let { if (it < 0) -it - 1 else it } } ?: 0
+        // Android reports OIS shifts in active-array pixels; Gyroflow wants nanometres on the sensor.
+        val activePitchNm = camera.physicalWidthMm / camera.pixelArrayWidth * 1e6f
         var readoutUs = 0.0
         for (i in 0 until n) {
             val rec = nearest(sorted, ts, starts[i])
@@ -389,7 +393,16 @@ object GyroflowCapture {
                 )
                 g++
             }
-            val frame = GyroflowFrame(i + 1, startNs / 1000.0, endNs / 1000.0, rec.exposureNs / 1000.0, rec.iso, intrinsics, rec.focalMm, imu)
+            val shifts = ArrayList<GyroflowOis>()
+            if (ois != null) {
+                while (o < ois.size && ois.t[o] < until) {
+                    // A shift of the optical centre moves the image content the same way.
+                    shifts += GyroflowOis(ois.t[o] / 1000.0, ois.v[3 * o] * activePitchNm, ois.v[3 * o + 1] * activePitchNm)
+                    o++
+                }
+            }
+            val crop = floatArrayOf((camera.activeWidth - usedW) / 2f, (camera.activeHeight - usedH) / 2f, usedW, usedH)
+            val frame = GyroflowFrame(i + 1, startNs / 1000.0, endNs / 1000.0, rec.exposureNs / 1000.0, rec.iso, intrinsics, rec.focalMm, imu, crop, shifts)
             val header = if (i == 0) {
                 val span = (gyro.t[gyro.size - 1] - gyro.t[0]).coerceAtLeast(1)
                 GyroflowHeader(

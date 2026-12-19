@@ -97,7 +97,14 @@ data class GyroflowFrame(
     val focalMm: Float?,
     /** Gyro (deg/s) and accelerometer (m/s²) samples taken during this frame. */
     val imu: List<GyroflowImu>,
+    /** Sensor area the frame shows: x, y, width, height in active-array pixels; null when unknown. */
+    val crop: FloatArray? = null,
+    /** OIS shifts of the image content during this frame. */
+    val ois: List<GyroflowOis> = emptyList(),
 )
+
+/** Image content displacement caused by OIS, in nanometres on the sensor (+x right, +y down). */
+data class GyroflowOis(val timestampUs: Double, val xNm: Float, val yNm: Float)
 
 data class GyroflowImu(val timestampUs: Double, val gx: Float, val gy: Float, val gz: Float, val ax: Float, val ay: Float, val az: Float)
 
@@ -141,6 +148,9 @@ object GyroflowProto {
             uint32(3, frame.number)
             frame.iso?.let { uint32(4, it) }
             double(5, frame.exposureUs)
+            frame.crop?.let { c ->
+                float(12, c[0]); float(13, c[1]); float(14, c[2]); float(15, c[3])
+            }
             if (frame.intrinsics != null || frame.focalMm != null) message(16) {
                 frame.intrinsics?.let { packedFloats(1, it) }
                 frame.focalMm?.let { float(2, it) }
@@ -151,6 +161,11 @@ object GyroflowProto {
                 double(1, s.timestampUs)
                 float(2, s.gx); float(3, s.gy); float(4, s.gz)
                 float(5, s.ax); float(6, s.ay); float(7, s.az)
+            }
+            for (o in frame.ois) message(19) {
+                double(1, o.timestampUs)
+                float(2, o.xNm)
+                float(3, o.yNm)
             }
         }
     }.bytes()

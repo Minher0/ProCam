@@ -266,7 +266,10 @@ fun CameraScreenContent(
                         rawSize = state.info?.rawSize?.takeIf { state.info.supportsRaw },
                     ),
                     onPhotoRatio = { r -> actions.updateSettings { it.copy(photoRatio = r) } },
-                    onStabilization = { st -> actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = st.eis ?: it.eis) } },
+                    onStabilization = { st ->
+                        // Filming for Gyroflow the EIS switch shows "off" without being the user's choice: keep theirs.
+                        actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = if (st.gyroflow) it.eis else st.eis ?: it.eis) }
+                    },
                     locked = state.recording != null,
                     initialStabilizationOpen = initialStabilizationOpen,
                     settingsBadge = update?.state is UpdateState.Available,
@@ -403,12 +406,13 @@ private fun stabilizationState(state: CameraUiState, readout: LiveReadout): Stab
     val info = state.info ?: return null
     if (!state.mode.pro && !state.mode.video) return null
     val st = StabilizationState(
-        ois = state.settings.oisFor(state.mode).takeIf { info.hasOis },
+        ois = state.settings.oisFor(state.mode, info.hasOisData).takeIf { info.hasOis },
         eis = state.settings.eisFor(state.mode).takeIf { state.mode.video && (info.hasEis || info.hasPreviewStabilization) },
         oisApplied = readout.oisApplied,
         eisApplied = readout.eisApplied,
         eisInViewfinder = info.hasPreviewStabilization,
         gyroflow = state.mode.video && state.settings.gyroflow,
+        oisRecorded = info.hasOisData,
     )
     return st.takeIf { it.ois != null || it.eis != null }
 }

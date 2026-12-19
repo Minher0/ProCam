@@ -39,9 +39,12 @@ data class AppSettings(
      */
     val gyroflow: Boolean = false,
 ) {
-    /** Optical stabilisation as the camera gets it: never while filming for Gyroflow. */
-    fun oisFor(mode: CaptureMode): Boolean = when {
-        mode.video && gyroflow -> false
+    /**
+     * Optical stabilisation as the camera gets it. Filming for Gyroflow it stays on only when the
+     * camera reports the lens's movements ([oisData]), which then go into the file with the gyro.
+     */
+    fun oisFor(mode: CaptureMode, oisData: Boolean): Boolean = when {
+        mode.video && gyroflow -> ois && oisData
         mode == CaptureMode.PHOTO -> true
         else -> ois
     }

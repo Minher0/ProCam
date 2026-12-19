@@ -124,6 +124,9 @@ object CameraReport {
             })
         }
         appendLine("OIS : ${c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.joinToString(", ") { if (it == 1) "ON" else "OFF" } ?: "-"}")
+        val oisData = c.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES)
+            ?.contains(CameraMetadata.STATISTICS_OIS_DATA_MODE_ON) == true
+        appendLine("Positions de l'OIS fournies (pour Gyroflow) : ${if (oisData) "oui" else "non"}")
         appendLine("Stabilisation vidéo : ${c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.joinToString(", ") { videoStab(it) } ?: "-"}")
         val iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
         val exp = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
