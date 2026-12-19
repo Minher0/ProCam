@@ -220,7 +220,14 @@ fun CameraScreenContent(
         state.magnification, zoomRange, wheelMajors, actions::setMagnification,
         haptics = haptics, initiallyVisible = initialZoomWheel,
     )
+    // The lens buttons hand over to the wheel: they shrink and sink as it rises out of them, and
+    // come back with a spring when it closes.
     val pillsAlpha by animateFloatAsState(if (wheel.visible) 0f else 1f, motion.fastEffects(), label = "pillsAlpha")
+    val pillsScale by animateFloatAsState(
+        if (wheel.visible) 0.8f else 1f,
+        if (wheel.visible) motion.fastSpatial() else motion.defaultSpatial(),
+        label = "pillsScale",
+    )
 
     // Icons counter-rotate with the phone, along the shortest path.
     val iconRotation = remember { Animatable(-orientation.toFloat()) }
@@ -347,7 +354,12 @@ fun CameraScreenContent(
                                 magnification = state.magnification,
                                 cameraId = state.cameraId,
                                 onSelect = actions::selectLens,
-                                modifier = Modifier.padding(bottom = 10.dp).graphicsLayer { alpha = pillsAlpha },
+                                modifier = Modifier.padding(bottom = 10.dp).graphicsLayer {
+                                    alpha = pillsAlpha
+                                    scaleX = pillsScale
+                                    scaleY = pillsScale
+                                    translationY = (1f - pillsScale) * 40.dp.toPx()
+                                },
                                 wheel = wheel.takeIf { zoomRange != null },
                             )
                         }

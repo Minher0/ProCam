@@ -1,8 +1,15 @@
 package com.procam.ui.components
 
-import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.FloatExponentialDecaySpec
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.scale
+import com.procam.ui.theme.Motion
+import kotlin.math.sign
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -24,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -65,14 +71,17 @@ import kotlin.math.roundToInt
 /**
  * Drives the zoom wheel from any surface (the lens buttons it opens from, or the wheel itself):
  * the position is log2 of the magnification, so each doubling takes the same travel. Under the
- * finger it tracks 1:1; on release it coasts with the release velocity (exponential decay) and
- * stops at the ends.
+ * finger it tracks 1:1; on release it coasts with the release velocity (exponential decay).
+ *
+ * The ends are elastic, as a physical dial with a stop: dragged past one, the scale follows with
+ * growing resistance ([overscroll], visual only: the zoom stays at the end) and springs back on
+ * release; a fling that runs into one carries on a little and springs back.
  */
 @Stable
 class ZoomWheelDriver internal constructor(
     private val scope: CoroutineScope,
     private val haptics: Haptics,
-    private val animate: Boolean,
+    private val motion: Motion,
     initiallyVisible: Boolean = false,
 ) {
     /** Shown while used, and for a moment after. */
@@ -95,31 +104,70 @@ class ZoomWheelDriver internal constructor(
     internal var majors: () -> List<Float> = { emptyList() }
     internal var write: (Float) -> Unit = {}
 
-    private var position = 0f
-    private var fling: Job? = null
+    /** How far past an end the scale is drawn, in doublings (rubber band; the zoom itself stops). */
+    var overscroll by mutableFloatStateOf(0f)
+        private set
 
-    /** A finger takes the wheel, from the magnification on screen. */
+    /** Bumped at each detent (a lens, a labelled value, an end): the index pulses with the haptic tick. */
+    var detents by mutableIntStateOf(0)
+        private set
+
+    private var position = 0f
+    /** The finger's travel past the end, before the rubber band's resistance. */
+    private var pull = 0f
+    private var fling: Job? = null
+    private var bounce: Job? = null
+
+    /** A finger takes the wheel, from the magnification on screen (catching a spring-back mid-way). */
     fun start() {
         fling?.cancel()
+        bounce?.cancel()
         position = log2(read())
+        pull = unrubber(overscroll)
         visible = true
         dragging = true
         touches++
     }
 
     /** Finger moved by [dx] pixels: moving left zooms in, as the scale slides under the index. */
-    fun drag(dx: Float) = moveTo(position - dx / stopPx)
+    fun drag(dx: Float) {
+        val raw = position + pull - dx / stopPx
+        moveTo(raw)
+        pull = raw - position
+        overscroll = rubber(pull)
+    }
 
     /** Finger lifted at [velocityX] px/s. */
     fun release(velocityX: Float) {
         dragging = false
         touches++
-        if (!animate || abs(velocityX) < 50f) return
+        if (pull != 0f) {
+            pull = 0f
+            springBack(0f)
+            return
+        }
+        val r = range() ?: return
+        if (!motion.enabled || abs(velocityX) < 50f) return
         fling = scope.launch {
-            animateDecay(position, -velocityX / stopPx, FloatExponentialDecaySpec(frictionMultiplier = 3f)) { value, _ ->
-                if (!moveTo(value)) fling?.cancel()
+            val coast = Animatable(position)
+            coast.updateBounds(log2(r.start), log2(r.endInclusive))
+            val result = coast.animateDecay(-velocityX / stopPx, exponentialDecay(frictionMultiplier = 3f)) { moveTo(value) }
+            // Ran into an end: the scale carries on a little with what speed is left, then returns.
+            if (result.endReason == AnimationEndReason.BoundReached) {
+                springBack((result.endState.velocity * BOUNCE_CARRY).coerceIn(-MAX_BOUNCE_SPEED, MAX_BOUNCE_SPEED))
             }
             touches++
+        }
+    }
+
+    private fun springBack(velocity: Float) {
+        bounce?.cancel()
+        if (!motion.enabled) {
+            overscroll = 0f
+            return
+        }
+        bounce = scope.launch {
+            Animatable(overscroll).animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 500f), velocity) { overscroll = value }
         }
     }
 
@@ -133,8 +181,12 @@ class ZoomWheelDriver internal constructor(
         val clamped = target.coerceIn(log2(r.start), log2(r.endInclusive))
         // A detent at each lens and at each labelled value crossed.
         val from = position
-        if (majors().any { val m = log2(it); (from - m) * (clamped - m) < 0f || (clamped == m && from != m) }) {
+        val ends = listOf(log2(r.start), log2(r.endInclusive))
+        if (majors().any { val m = log2(it); (from - m) * (clamped - m) < 0f || (clamped == m && from != m) } ||
+            ends.any { clamped == it && from != it }
+        ) {
             haptics.perform(Haptic.SEGMENT_TICK)
+            detents++
         }
         position = clamped
         write(2f.pow(clamped))
@@ -144,6 +196,15 @@ class ZoomWheelDriver internal constructor(
 
     companion object {
         fun log2(v: Float): Float = (ln(v.toDouble()) / ln(2.0)).toFloat()
+
+        /** Rubber band: half the finger's travel at first, never more than [MAX_OVERSCROLL]. */
+        internal fun rubber(x: Float): Float =
+            if (x == 0f) 0f else sign(x) * MAX_OVERSCROLL * (1f - 1f / (1f + RUBBER * abs(x) / MAX_OVERSCROLL))
+
+        internal fun unrubber(r: Float): Float {
+            val f = (abs(r) / MAX_OVERSCROLL).coerceAtMost(0.95f)
+            return if (r == 0f) 0f else sign(r) * MAX_OVERSCROLL / RUBBER * (1f / (1f - f) - 1f)
+        }
     }
 }
 
@@ -158,7 +219,7 @@ fun rememberZoomWheelDriver(
 ): ZoomWheelDriver {
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
-    val driver = remember(scope, haptics, motion) { ZoomWheelDriver(scope, haptics, motion.enabled, initiallyVisible) }
+    val driver = remember(scope, haptics, motion) { ZoomWheelDriver(scope, haptics, motion, initiallyVisible) }
     val currentMag by rememberUpdatedState(magnification)
     val currentRange by rememberUpdatedState(range)
     val currentMajors by rememberUpdatedState(majors)
@@ -213,8 +274,22 @@ fun ZoomWheel(
     modifier: Modifier = Modifier,
 ) {
     val motion = LocalMotion.current
-    val shown by animateFloatAsState(if (driver.visible) 1f else 0f, motion.fastEffects(), label = "wheelAlpha")
-    val scale by animateFloatAsState(if (driver.visible) 1f else 0.95f, motion.fastSpatial(), label = "wheelScale")
+    // Opening: the dial rises out of the lens buttons and its scale unrolls from the index outward
+    // (defaultSpatial, a touch of overshoot). Closing: the same in reverse, quicker (fastSpatial).
+    val reveal by animateFloatAsState(
+        if (driver.visible) 1f else 0f,
+        if (driver.visible) motion.defaultSpatial() else motion.fastSpatial(),
+        label = "wheelReveal",
+    )
+    val shown by animateFloatAsState(if (driver.visible) 1f else 0f, motion.defaultEffects(), label = "wheelAlpha")
+    // Each detent: the index and the value pulse once, with the haptic tick.
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(driver.detents) {
+        if (driver.detents > 0 && motion.enabled) {
+            pulse.snapTo(1f)
+            pulse.animateTo(0f, motion.slowEffects())
+        }
+    }
     val measurer = rememberTextMeasurer()
     val ticks = remember(range) { wheelTicks(range) }
     val labels: Map<Float, Pair<TextLayoutResult, TextLayoutResult?>> = remember(majors, focal35AtOne) {
@@ -226,18 +301,13 @@ fun ZoomWheel(
     val zoomLabel = stringResource(R.string.cd_zoom_wheel)
     val valueText = Format.zoom(magnification) + "\u00D7"
     val valueLayout = remember(valueText) { measurer.measure(valueText, ProType.Headline.copy(color = ProColors.Label)) }
-    if (shown <= 0f && !driver.visible) return
+    if (!driver.visible && shown <= 0.01f && reveal <= 0.01f) return
     Box(
         modifier
             .fillMaxWidth()
             .height(WHEEL_HEIGHT)
             .clipToBounds()
-            .graphicsLayer {
-                alpha = shown
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin(0.5f, 1f)
-            }
+            .graphicsLayer { alpha = shown.coerceIn(0f, 1f) }
             .then(
                 if (!driver.visible) Modifier else Modifier.pointerInput(driver) {
                     val tracker = VelocityTracker()
@@ -269,18 +339,34 @@ fun ZoomWheel(
     ) {
         Canvas(Modifier.fillMaxWidth().height(WHEEL_HEIGHT)) {
             val radius = size.width * 0.8f
-            val center = Offset(size.width / 2f, WHEEL_TOP.toPx() + radius)
+            // Rising: the dial starts lower and settles (it may overshoot a little: a spring).
+            val rise = (1f - reveal) * WHEEL_RISE.toPx()
+            val center = Offset(size.width / 2f, WHEEL_TOP.toPx() + radius + rise)
             val rim = center.y - radius
             driver.stopPx = radius * (DEG_PER_STOP * PI.toFloat() / 180f)
-            // A large disc of clear glass: the veil, the body light and the bright rim along its top.
+            // How far the scale has unrolled on each side of the index.
+            val open = MAX_ANGLE * reveal.coerceIn(0f, 1.1f)
+            fun visibility(angle: Float): Float {
+                val a = abs(angle)
+                if (a > open || a > MAX_ANGLE) return 0f
+                val edge = ((open - a) / UNROLL_EDGE).coerceIn(0f, 1f)
+                return edge * (1f - (a / MAX_ANGLE).pow(2))
+            }
+            // A large disc of clear glass: the veil, the body light, and the bright rim, which
+            // lights up outward from the index as the scale unrolls.
             drawCircle(GlassTokens.ClearVeilText, radius, center)
             drawCircle(GlassTokens.BodyLight, radius, center)
-            drawCircle(GlassTokens.Rim, radius, center, style = Stroke(GlassTokens.RimWidth.toPx()))
-            val here = ZoomWheelDriver.log2(magnification)
+            val rimSweep = (open * 2f + 40f).coerceAtMost(360f)
+            drawArc(
+                GlassTokens.Rim, startAngle = -90f - rimSweep / 2f, sweepAngle = rimSweep, useCenter = false,
+                topLeft = Offset(center.x - radius, center.y - radius), size = Size(radius * 2f, radius * 2f),
+                style = Stroke(GlassTokens.RimWidth.toPx()),
+            )
+            val here = ZoomWheelDriver.log2(magnification) + driver.overscroll
             for (v in ticks) {
                 val angle = (ZoomWheelDriver.log2(v) - here) * DEG_PER_STOP
-                if (abs(angle) > MAX_ANGLE) continue
-                val fade = 1f - (abs(angle) / MAX_ANGLE).pow(2)
+                val fade = visibility(angle)
+                if (fade <= 0f) continue
                 val major = majors.any { abs(it - v) < 0.05f }
                 rotate(angle, center) {
                     drawLine(
@@ -294,17 +380,34 @@ fun ZoomWheel(
             }
             for ((v, texts) in labels) {
                 val angle = (ZoomWheelDriver.log2(v) - here) * DEG_PER_STOP
-                if (abs(angle) > MAX_ANGLE) continue
-                val fade = 1f - (abs(angle) / MAX_ANGLE).pow(2)
+                val fade = visibility(angle)
+                if (fade <= 0f) continue
                 rotate(angle, center) {
                     val (value, focal) = texts
                     drawText(value, topLeft = Offset(center.x - value.size.width / 2f, rim + 24.dp.toPx()), alpha = fade)
                     focal?.let { drawText(it, topLeft = Offset(center.x - it.size.width / 2f, rim + 24.dp.toPx() + value.size.height), alpha = fade) }
                 }
             }
-            // The fixed index and the value it points at.
-            drawLine(ProColors.Safelight, Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 20.dp.toPx()), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-            drawText(valueLayout, topLeft = Offset(center.x - valueLayout.size.width / 2f, rim - valueLayout.size.height - 6.dp.toPx()))
+            // The fixed index: it grows from nothing as the wheel opens, and pulses at each detent.
+            val p = pulse.value
+            val indexLength = (18.dp + 6.dp * p).toPx() * reveal.coerceIn(0f, 1f)
+            if (p > 0f) {
+                drawLine(
+                    ProColors.Safelight.copy(alpha = 0.35f * p),
+                    Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 2.dp.toPx() + indexLength),
+                    strokeWidth = 10.dp.toPx(), cap = StrokeCap.Round,
+                )
+            }
+            drawLine(
+                ProColors.Safelight,
+                Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 2.dp.toPx() + indexLength),
+                strokeWidth = (3.dp + 1.dp * p).toPx(), cap = StrokeCap.Round,
+            )
+            // The value it points at, which swells a little at each detent.
+            val valueTop = Offset(center.x - valueLayout.size.width / 2f, rim - valueLayout.size.height - 6.dp.toPx())
+            scale(1f + 0.1f * p, pivot = Offset(center.x, valueTop.y + valueLayout.size.height)) {
+                drawText(valueLayout, topLeft = valueTop, alpha = reveal.coerceIn(0f, 1f))
+            }
         }
     }
 }
@@ -314,3 +417,13 @@ private val WHEEL_TOP = 34.dp
 private const val DEG_PER_STOP = 34f
 private const val MAX_ANGLE = 62f
 private const val WHEEL_HIDE_MS = 500L
+/** How far below its place the dial starts when it opens. */
+private val WHEEL_RISE = 56.dp
+/** Degrees over which a tick fades in at the unrolling edge of the scale. */
+private const val UNROLL_EDGE = 12f
+/** Rubber band: at most a quarter of a doubling past an end, half the finger's travel at first. */
+private const val MAX_OVERSCROLL = 0.25f
+private const val RUBBER = 0.5f
+/** Share of a fling's speed carried past the end, and its cap (doublings per second). */
+private const val BOUNCE_CARRY = 0.5f
+private const val MAX_BOUNCE_SPEED = 3f
