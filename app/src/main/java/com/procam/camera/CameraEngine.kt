@@ -790,56 +790,6 @@ class CameraEngine(context: Context) {
         }
     }
 
-    /**
-     * Takes [count] more RAW frames for a stack, each handed to [consume] (off the camera thread)
-     * then closed. Exposure and white balance are locked and focus is held where the reference
-     * frame had it, so every frame matches the first.
-     */
-    suspend fun captureRawFrames(count: Int, reference: CaptureResult, consume: (Image) -> Unit) = withContext(dispatcher) {
-        val s = session ?: return@withContext
-        val dev = device ?: return@withContext
-        val preview = previewSurface ?: return@withContext
-        val raw = rawReader ?: return@withContext
-        val camInfo = info ?: return@withContext
-        val base = paramsFlow.value
-        val focus = reference.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { camInfo.manualFocus }
-        val locked = base.copy(
-            aeAfLocked = true,
-            focusDiopters = base.focusDiopters ?: focus,
-            flash = if (base.flash == FlashMode.TORCH) FlashMode.TORCH else FlashMode.OFF,
-        )
-        // The viewfinder holds the same lock meanwhile, so auto-exposure does not drift.
-        paramsFlow.value = locked
-        try {
-            repeat(count) {
-                val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-                b.addTarget(preview)
-                b.addTarget(raw.surface)
-                apply(b, locked, still = true, raw = true)
-                val pend = PendingStill(wantJpeg = false, wantRaw = true)
-                pending = pend
-                try {
-                    s.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
-                        override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                            pend.fail(IllegalStateException("Capture failed: ${failure.reason}"))
-                        }
-                    }, handler)
-                    val exposureMs = (locked.exposureNs ?: 0L) / 1_000_000L
-                    val image = withTimeout(CAPTURE_TIMEOUT_MS + exposureMs * 2) { pend.raw!!.await() }
-                    try {
-                        withContext(Dispatchers.Default) { consume(image) }
-                    } finally {
-                        image.close()
-                    }
-                } finally {
-                    if (pending === pend) pending = null
-                }
-            }
-        } finally {
-            if (paramsFlow.value === locked) paramsFlow.value = base
-        }
-    }
-
     private suspend fun precapture(s: CameraCaptureSession, dev: CameraDevice, preview: Surface, p: RequestParams) {
         val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         b.addTarget(preview)

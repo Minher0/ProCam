@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -100,8 +99,6 @@ data class PhotoFrameState(
     val ratios: List<AspectRatio>,
     val jpegSize: Size?,
     val rawSize: Size?,
-    /** RAW frames averaged per DNG (1 = single frame). */
-    val rawStack: Int = 1,
 )
 
 /**
@@ -148,7 +145,6 @@ fun TopBar(
     initialStabilizationOpen: Boolean = false,
     photo: PhotoFrameState? = null,
     onPhotoRatio: (AspectRatio) -> Unit = {},
-    onRawStack: (Int) -> Unit = {},
     /** An update is waiting: a small amber dot on the settings button. */
     settingsBadge: Boolean = false,
 ) {
@@ -191,7 +187,6 @@ fun TopBar(
                     photo = photo,
                     onSelect = { onFormat(it) },
                     onRatio = onPhotoRatio,
-                    onRawStack = onRawStack,
                     onDismiss = { menuOpen = false },
                 )
             }
@@ -325,7 +320,6 @@ private fun FormatMenu(
     photo: PhotoFrameState?,
     onSelect: (CaptureFormat) -> Unit,
     onRatio: (AspectRatio) -> Unit,
-    onRawStack: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val haptics = LocalHaptics.current
@@ -372,7 +366,7 @@ private fun FormatMenu(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
-        if (photo != null) PhotoFrameSection(current, rawSupported, photo, onRatio, onRawStack)
+        if (photo != null) PhotoFrameSection(current, rawSupported, photo, onRatio)
     }
 }
 
@@ -383,7 +377,6 @@ private fun PhotoFrameSection(
     rawSupported: Boolean,
     photo: PhotoFrameState,
     onRatio: (AspectRatio) -> Unit,
-    onRawStack: (Int) -> Unit,
 ) {
     val effective = if (current.raw && !rawSupported) CaptureFormat.JPEG else current
     val note = ProType.Footnote.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal)
@@ -402,27 +395,6 @@ private fun PhotoFrameSection(
         if (effective.raw) photo.rawSize?.let {
             Text("DNG \u00B7 ${megapixels(it)} \u00B7 ${it.width} \u00D7 ${it.height}", style = ProType.Footnote, color = ProColors.Safelight)
             Text(stringResource(R.string.ratio_raw_note), style = note, color = ProColors.Label2)
-        }
-        if (effective.raw) {
-            Spacer(Modifier.height(14.dp))
-            MenuLabel(stringResource(R.string.raw_stack))
-            Segmented(
-                com.procam.ui.RAW_STACK_CHOICES.map { it to 0 }, photo.rawStack,
-                onSelect = onRawStack,
-            ) { n, _ ->
-                Text(if (n <= 1) stringResource(R.string.raw_stack_off) else pluralStringResource(R.plurals.raw_stack_frames, n, n), style = ProType.Footnote)
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(
-                    when {
-                        photo.rawStack <= 1 -> R.string.raw_stack_note_1
-                        photo.rawStack <= 4 -> R.string.raw_stack_note_4
-                        else -> R.string.raw_stack_note_8
-                    },
-                ),
-                style = note, color = ProColors.Label2,
-            )
         }
     }
 }

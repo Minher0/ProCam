@@ -173,15 +173,6 @@
     <string name="video_slow_note">Filmed at %1$d fps and played at 30 (%2$d× slower), without sound. Automatic exposure and focus at this rate.</string>
     <string name="video_high_speed_note">%1$d fps through the camera’s high-speed mode: automatic exposure and focus.</string>
     <string name="video_pro_high_speed_note">60 fps and slow motion are in Video mode: at those rates this phone allows automatic exposure only.</string>
-    <string name="raw_stack">RAW noise reduction</string>
-    <string name="raw_stack_off">Off</string>
-    <string name="raw_stack_note_1">A single RAW frame: the fastest, the noisiest.</string>
-    <string name="raw_stack_note_4">4 RAW frames, aligned and averaged into the DNG: half the noise, about 1 s to shoot. Hold still. Not with the flash.</string>
-    <string name="raw_stack_note_8">8 RAW frames: about a third of the noise, about 2 s to shoot. Best on a tripod or with very steady hands.</string>
-    <plurals name="raw_stack_frames">
-        <item quantity="one">%d frame</item>
-        <item quantity="other">%d frames</item>
-    </plurals>
     <string name="update_available_title">ProCam %1$s is available</string>
     <string name="update_available_sub">You have %1$s · %2$s to download</string>
     <string name="update_install">Update</string>
