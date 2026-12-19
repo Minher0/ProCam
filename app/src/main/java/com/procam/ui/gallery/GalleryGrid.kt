@@ -135,8 +135,8 @@ fun PhotoThumbnail(item: GalleryItem, modifier: Modifier = Modifier, sizePx: Int
 }
 
 /**
- * Small "RAW" tag on photos that have a DNG: black on amber, as in the top bar, so it reads over
- * any thumbnail (amber words on a thin veil fall to 2:1 over a bright one).
+ * Small "RAW" tag on photos that have a DNG: black on the accent, as in the top bar, so it reads over
+ * any thumbnail (accent words on a thin veil fall below 3:1 over a bright one).
  */
 @Composable
 fun RawBadge(modifier: Modifier = Modifier) {
@@ -569,7 +569,7 @@ private fun EmptyGallery(onBack: () -> Unit, showAccessFooter: Boolean, onReques
                 Modifier
                     .heightIn(min = 48.dp)
                     .clip(ProShapes.Pill)
-                    .background(ProColors.Safelight)
+                    .background(ProColors.Accent)
                     .clickable(role = Role.Button, onClick = onBack)
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
@@ -602,7 +602,7 @@ private fun AccessFooter(onRequestAccess: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(stringResource(R.string.gallery_access_allow), style = ProType.Footnote, color = ProColors.Safelight)
+            Text(stringResource(R.string.gallery_access_allow), style = ProType.Footnote, color = ProColors.Accent)
         }
     }
 }

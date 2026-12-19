@@ -90,7 +90,7 @@ fun GridOverlay(modifier: Modifier = Modifier) {
 
 /**
  * Horizon level. A fixed centre mark and a line that stays parallel to the real horizon. Within 1
- * degree both turn amber and join, with one DRAG_SNAP detent as the phone becomes level. Hidden when
+ * degree both turn to the accent and join, with one DRAG_SNAP detent as the phone becomes level. Hidden when
  * the phone points at the floor or the sky (the horizon means nothing there).
  */
 @Composable
@@ -134,7 +134,7 @@ fun LevelOverlay(modifier: Modifier = Modifier) {
         if (level && usable && !wasLevel) haptics.perform(Haptic.DRAG_SNAP)
         wasLevel = level && usable
     }
-    val color by animateColorAsState(if (level) ProColors.Safelight else Color.White, motion.defaultEffects(), label = "level")
+    val color by animateColorAsState(if (level) ProColors.Accent else Color.White, motion.defaultEffects(), label = "level")
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (usable) 1f else 0f, motion.defaultEffects(), label = "levelAlpha")
     Canvas(modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         val c = center
@@ -154,7 +154,7 @@ fun LevelOverlay(modifier: Modifier = Modifier) {
 }
 
 /**
- * Focus square at the tapped point. Appears at 1.25x and settles (fastSpatial); turns amber once
+ * Focus square at the tapped point. Appears at 1.25x and settles (fastSpatial); turns to the accent once
  * focus locks; dims after a moment unless AE/AF is locked. A small sun mark beside it shows the
  * exposure bias set by dragging vertically in Photo mode.
  */
@@ -185,7 +185,7 @@ fun FocusReticle(
             alpha.animateTo(0.45f, motion.slowEffects())
         }
     }
-    val color by animateColorAsState(if (focused || locked) ProColors.Safelight else Color.White, motion.defaultEffects(), label = "reticle")
+    val color by animateColorAsState(if (focused || locked) ProColors.Accent else Color.White, motion.defaultEffects(), label = "reticle")
     Canvas(
         modifier
             .fillMaxSize()

@@ -235,7 +235,7 @@ private fun buildModels(
 }
 
 /**
- * The row of value chips, on regular glass: it carries dense words and amber values, which clear
+ * The row of value chips, on regular glass: it carries dense words and accent values, which clear
  * glass over a bright scene can't keep legible. Tap opens the dial; long-press returns to automatic.
  */
 @Composable
@@ -272,7 +272,7 @@ private fun ProChip(model: ProModel, selected: Boolean, onClick: () -> Unit, mod
     val pressed = rememberHeldPress(interaction)
     val scale by animateFloatAsState(if (pressed) 0.94f else 1f, motion.fastSpatial(), label = "chipScale")
     val fill by animateColorAsState(if (selected) ProColors.FillPressed else Color.Transparent, motion.defaultEffects(), label = "chipFill")
-    val valueColor by animateColorAsState(if (model.manual) ProColors.Safelight else ProColors.Label, motion.defaultEffects(), label = "chipValue")
+    val valueColor by animateColorAsState(if (model.manual) ProColors.Accent else ProColors.Label, motion.defaultEffects(), label = "chipValue")
     val radius by animateFloatAsState(if (selected) 16f else 12f, motion.fastSpatial(), label = "chipRadius")
     val autoText = stringResource(R.string.state_auto)
     val manualText = stringResource(R.string.state_manual)
@@ -331,7 +331,7 @@ fun ProDialPanel(model: ProModel, modifier: Modifier = Modifier) {
     ) {
         val isReset = model.control == ProControl.EV
         val active = if (isReset) !model.manual else !model.manual
-        val fill by animateColorAsState(if (active) ProColors.Safelight else ProColors.Fill, motion.defaultEffects(), label = "autoFill")
+        val fill by animateColorAsState(if (active) ProColors.Accent else ProColors.Fill, motion.defaultEffects(), label = "autoFill")
         val text by animateColorAsState(if (active) ProColors.Black else ProColors.Label, motion.defaultEffects(), label = "autoText")
         val description = if (isReset) stringResource(R.string.cd_reset_ev) else stringResource(R.string.cd_auto, model.label)
         Box(

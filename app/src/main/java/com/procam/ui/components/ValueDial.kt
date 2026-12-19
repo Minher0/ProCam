@@ -65,7 +65,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * The engraved dial: a ruler of stops that slides under a fixed amber index, like the scale on a
+ * The engraved dial: a ruler of stops that slides under a fixed accent index, like the scale on a
  * lens barrel.
  *
  * - Under the finger it tracks 1:1 (no easing), with rubber-band resistance past the ends.
@@ -165,7 +165,7 @@ fun ValueDial(
         required
     }
     val valueLayout = remember(valueText, manual) {
-        textMeasurer.measure(valueText, ProType.Footnote.copy(color = if (manual) ProColors.Safelight else ProColors.Label))
+        textMeasurer.measure(valueText, ProType.Footnote.copy(color = if (manual) ProColors.Accent else ProColors.Label))
     }
 
     val dir = if (rtl) -1f else 1f
@@ -279,8 +279,8 @@ fun ValueDial(
                 ),
                 blendMode = BlendMode.DstIn,
             )
-            // Index: an amber needle with a small notch, plus the value above it.
-            val needleColor = if (manual) ProColors.Safelight else ProColors.Label
+            // Index: an accent needle with a small notch, plus the value above it.
+            val needleColor = if (manual) ProColors.Accent else ProColors.Label
             drawLine(
                 color = needleColor,
                 start = Offset(cx, tickTop - 4.dp.toPx()),

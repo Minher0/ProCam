@@ -226,7 +226,7 @@ private fun UpdateRow(update: UpdateUi, onUpdate: (UpdateAction) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.update_version, update.currentVersion), style = ProType.Body, color = ProColors.Label)
             status?.let {
-                Text(it, style = ProType.Subhead, color = if (release != null && s !is UpdateState.Failed) ProColors.Safelight else ProColors.Label2)
+                Text(it, style = ProType.Subhead, color = if (release != null && s !is UpdateState.Failed) ProColors.Accent else ProColors.Label2)
             }
         }
         val busy = s is UpdateState.Checking || s is UpdateState.Downloading || s is UpdateState.Installing
@@ -234,7 +234,7 @@ private fun UpdateRow(update: UpdateUi, onUpdate: (UpdateAction) -> Unit) {
             Modifier
                 .padding(start = 12.dp)
                 .clip(ProShapes.Pill)
-                .background(if (release != null) ProColors.Safelight else ProColors.Fill)
+                .background(if (release != null) ProColors.Accent else ProColors.Fill)
                 .clickable(enabled = !busy, role = Role.Button) {
                     onUpdate(if (release != null) UpdateAction.Open(release) else UpdateAction.Check)
                 }
@@ -279,8 +279,8 @@ private fun ToggleRow(title: String, detail: String?, checked: Boolean, enabled:
                 enabled = enabled,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = ProColors.Black,
-                    checkedTrackColor = ProColors.Safelight,
-                    checkedBorderColor = ProColors.Safelight,
+                    checkedTrackColor = ProColors.Accent,
+                    checkedBorderColor = ProColors.Accent,
                     uncheckedThumbColor = ProColors.Label,
                     uncheckedTrackColor = ProColors.Fill,
                     uncheckedBorderColor = ProColors.Fill,

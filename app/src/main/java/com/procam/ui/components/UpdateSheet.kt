@@ -109,10 +109,10 @@ private fun Progress(label: String, progress: Float?) {
     if (progress != null) {
         LinearProgressIndicator(
             progress = { progress }, modifier = Modifier.fillMaxWidth(),
-            color = ProColors.Safelight, trackColor = ProColors.Fill,
+            color = ProColors.Accent, trackColor = ProColors.Fill,
         )
     } else {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ProColors.Safelight, trackColor = ProColors.Fill)
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ProColors.Accent, trackColor = ProColors.Fill)
     }
     Spacer(Modifier.height(8.dp))
 }
@@ -131,7 +131,7 @@ private fun SheetButton(label: String, modifier: Modifier, primary: Boolean, onC
         modifier
             .heightIn(min = 52.dp)
             .clip(ProShapes.Pill)
-            .background(if (primary) ProColors.Safelight else ProColors.Fill)
+            .background(if (primary) ProColors.Accent else ProColors.Fill)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

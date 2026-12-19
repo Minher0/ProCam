@@ -83,10 +83,10 @@ object GlassTokens {
     /** Clear glass that carries words: 50%, white text 3.5 to 4.0:1 over a white backdrop. */
     val ClearVeilText = Color(0x80000000)
     /**
-     * An active control: the accent goes on the background, black glyph on top (11.8:1). Amber
-     * glyphs on clear glass over a bright scene fall to 2.2:1.
+     * An active control: the accent goes on the background, black glyph on top (14.3:1). Accent
+     * glyphs on clear glass over a bright scene fall to 2.7:1.
      */
-    val ActiveFill = Color(0xFFFFB340)
+    val ActiveFill = Color(0xFF9FE870)
     val ActiveGlyph = Color(0xFF000000)
     /** Selected item inside a glass group (the current lens): a darker raised thumb. */
     val Thumb = Color(0xD91C1C1E)

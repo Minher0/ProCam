@@ -260,7 +260,7 @@ internal fun wheelMajors(range: ClosedFloatingPointRange<Float>, lenses: List<Fl
         .fold(mutableListOf()) { acc, v -> if (acc.isEmpty() || ZoomWheelDriver.log2(v) - ZoomWheelDriver.log2(acc.last()) > 0.45f) acc += v; acc }
 
 /**
- * The zoom wheel: the top of a large dial whose scale turns under a fixed amber index, one
+ * The zoom wheel: the top of a large dial whose scale turns under a fixed accent index, one
  * doubling per [DEG_PER_STOP]. The value reads above it; lenses and round values are labelled
  * with their 35 mm equivalent focal length.
  */
@@ -400,13 +400,13 @@ fun ZoomWheel(
             val halo = (0.22f * g.coerceAtMost(1f) + 0.35f * p).coerceAtMost(0.5f)
             if (halo > 0f) {
                 drawLine(
-                    ProColors.Safelight.copy(alpha = halo),
+                    ProColors.Accent.copy(alpha = halo),
                     Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 2.dp.toPx() + indexLength),
                     strokeWidth = 10.dp.toPx(), cap = StrokeCap.Round,
                 )
             }
             drawLine(
-                ProColors.Safelight,
+                ProColors.Accent,
                 Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 2.dp.toPx() + indexLength),
                 strokeWidth = (3.dp + 1.dp * g + 1.dp * p).toPx(), cap = StrokeCap.Round,
             )

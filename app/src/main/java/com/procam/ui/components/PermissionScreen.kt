@@ -58,7 +58,7 @@ fun PermissionScreen(permanentlyDenied: Boolean, onAllow: () -> Unit, onOpenSett
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
                     .clip(ProShapes.Card)
-                    .background(ProColors.Safelight)
+                    .background(ProColors.Accent)
                     .clickable(role = Role.Button, onClick = if (permanentlyDenied) onOpenSettings else onAllow)
                     .padding(16.dp),
                 contentAlignment = Alignment.Center,

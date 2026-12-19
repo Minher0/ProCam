@@ -166,7 +166,7 @@ fun TopBar(
     initialStabilizationOpen: Boolean = false,
     photo: PhotoFrameState? = null,
     onPhotoRatio: (AspectRatio) -> Unit = {},
-    /** An update is waiting: a small amber dot on the settings button. */
+    /** An update is waiting: a small accent dot on the settings button. */
     settingsBadge: Boolean = false,
     /** Photo mode: night mode on or off (in the stabilisation's place); null elsewhere. */
     night: Boolean? = null,
@@ -254,7 +254,7 @@ fun TopBar(
                         .align(Alignment.TopEnd)
                         .padding(top = 10.dp, end = 10.dp)
                         .size(8.dp)
-                        .background(ProColors.Safelight, androidx.compose.foundation.shape.CircleShape),
+                        .background(ProColors.Accent, androidx.compose.foundation.shape.CircleShape),
                 )
             }
         }
@@ -272,7 +272,7 @@ private fun GlassGroup(content: @Composable RowScope.() -> Unit) {
 
 /**
  * A glass bar button, 44 dp. Active: the accent fills the button and the glyph turns black
- * (11.8:1), Apple's "colour the background, not the symbol"; an amber glyph on clear glass over a
+ * (14.3:1), Apple's "colour the background, not the symbol"; an accent glyph on clear glass over a
  * bright scene would fall to 2.2:1.
  */
 @Composable
@@ -318,7 +318,7 @@ private fun BarIcon(
 }
 
 /**
- * The format on its glass capsule: "RAW" as an amber badge with black letters when a DNG is
+ * The format on its glass capsule: "RAW" as an accent badge with black letters when a DNG is
  * written (the accent on the background again), then "+ JPEG" and the pixel count in white.
  */
 @Composable
@@ -431,7 +431,7 @@ private fun FormatMenu(
                     )
                 }
                 Spacer(Modifier.width(12.dp))
-                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = ProColors.Safelight)
+                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = ProColors.Accent)
                 else Spacer(Modifier.size(24.dp))
             }
         }
@@ -470,7 +470,7 @@ private fun PhotoFrameSection(
             Text("JPEG \u00B7 ${megapixels(it)} \u00B7 ${it.width} \u00D7 ${it.height}", style = ProType.Footnote, color = ProColors.Label)
         }
         if (effective.raw) photo.rawSize?.let {
-            Text("DNG \u00B7 ${megapixels(it)} \u00B7 ${it.width} \u00D7 ${it.height}", style = ProType.Footnote, color = ProColors.Safelight)
+            Text("DNG \u00B7 ${megapixels(it)} \u00B7 ${it.width} \u00D7 ${it.height}", style = ProType.Footnote, color = ProColors.Accent)
             Text(stringResource(R.string.ratio_raw_note), style = note, color = ProColors.Label2)
         }
     }
@@ -701,8 +701,8 @@ private fun MenuToggle(
             enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = ProColors.Black,
-                checkedTrackColor = ProColors.Safelight,
-                checkedBorderColor = ProColors.Safelight,
+                checkedTrackColor = ProColors.Accent,
+                checkedBorderColor = ProColors.Accent,
                 uncheckedThumbColor = ProColors.Label,
                 uncheckedTrackColor = ProColors.Fill,
                 uncheckedBorderColor = ProColors.Fill,

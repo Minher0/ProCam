@@ -14,11 +14,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * ProCam palette. One accent only: "safelight" amber, the colour of a darkroom lamp, reserved for
- * manual values, the dial index and active states. Everything else is monochrome so the photo
- * stays the most colourful thing on screen.
+ * ProCam palette. One accent only: "peaking green", the colour of an edge lit by focus peaking
+ * (the idea of the logo), reserved for manual values, the dial index and active states.
+ * Everything else is monochrome so the photo stays the most colourful thing on screen.
  *
- * Contrast on black (WCAG): Label 21:1, Label2 ~8.0:1, Safelight 11.8:1, Signal 5.6:1.
+ * Contrast on black (WCAG): Label 21:1, Label2 ~8.0:1, Accent 14.3:1, Signal 5.6:1.
  */
 object ProColors {
     val Black = Color(0xFF000000)
@@ -32,8 +32,8 @@ object ProColors {
     val FillPressed = Color(0x5C787880)
     /** Dimming layer behind controls over the image: Apple's 35% figure for media. */
     val Scrim = Color(0x59000000)
-    val Safelight = Color(0xFFFFB340)
-    val SafelightDim = Color(0x33FFB340)
+    val Accent = Color(0xFF9FE870)
+    val AccentDim = Color(0x339FE870)
     val Signal = Color(0xFFFF453A)
     val Sheet = Color(0xFF1C1C1E)
     val SheetCell = Color(0xFF2C2C2E)
@@ -72,10 +72,10 @@ object ProType {
 }
 
 private val scheme = darkColorScheme(
-    primary = ProColors.Safelight,
+    primary = ProColors.Accent,
     onPrimary = ProColors.Black,
-    primaryContainer = ProColors.SafelightDim,
-    onPrimaryContainer = ProColors.Safelight,
+    primaryContainer = ProColors.AccentDim,
+    onPrimaryContainer = ProColors.Accent,
     secondary = ProColors.Label,
     background = ProColors.Black,
     onBackground = ProColors.Label,

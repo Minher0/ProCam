@@ -20,8 +20,8 @@ RES = os.path.join(ROOT, "..", "app", "src", "main", "res", "drawable")
 
 INK = "#111111"          # on light backgrounds
 PAPER = "#F5F5F7"        # on dark backgrounds
-SAFELIGHT = "#FFB340"    # the arc, on dark (11.8:1 on black)
-SAFELIGHT_DEEP = "#B86E00"  # the arc, on light (4.0:1 on white)
+PEAKING = "#9FE870"       # the arc, on dark: the colour of an edge lit by focus peaking (14.3:1 on black)
+PEAKING_DEEP = "#427C1D"  # the arc, on light (5.1:1 on white)
 
 A0, A1 = 240.0, 375.0
 
@@ -217,36 +217,36 @@ def write(path, text):
 
 def main():
     out = os.path.join(ROOT, "svg")
-    write(f"{out}/procam-symbol.svg", svg(256, 256, MASTER.body(INK, SAFELIGHT_DEEP), "ProCam symbol"))
-    write(f"{out}/procam-symbol-dark.svg", svg(256, 256, REVERSED.body(PAPER, SAFELIGHT), "ProCam symbol, on dark"))
-    write(f"{out}/procam-symbol-small.svg", svg(256, 256, SMALL.body(INK, SAFELIGHT_DEEP), "ProCam symbol, small sizes"))
-    write(f"{out}/procam-symbol-small-dark.svg", svg(256, 256, SMALL.body(PAPER, SAFELIGHT), "ProCam symbol, small sizes, on dark"))
+    write(f"{out}/procam-symbol.svg", svg(256, 256, MASTER.body(INK, PEAKING_DEEP), "ProCam symbol"))
+    write(f"{out}/procam-symbol-dark.svg", svg(256, 256, REVERSED.body(PAPER, PEAKING), "ProCam symbol, on dark"))
+    write(f"{out}/procam-symbol-small.svg", svg(256, 256, SMALL.body(INK, PEAKING_DEEP), "ProCam symbol, small sizes"))
+    write(f"{out}/procam-symbol-small-dark.svg", svg(256, 256, SMALL.body(PAPER, PEAKING), "ProCam symbol, small sizes, on dark"))
     write(f"{out}/procam-symbol-black.svg", svg(256, 256, MASTER.body(INK, INK), "ProCam symbol, one colour"))
-    write(f"{out}/procam-horizontal.svg", horizontal(MASTER, INK, SAFELIGHT_DEEP))
-    write(f"{out}/procam-horizontal-dark.svg", horizontal(REVERSED, PAPER, SAFELIGHT))
-    write(f"{out}/procam-stacked.svg", stacked(MASTER, INK, SAFELIGHT_DEEP))
-    write(f"{out}/procam-stacked-dark.svg", stacked(REVERSED, PAPER, SAFELIGHT))
+    write(f"{out}/procam-horizontal.svg", horizontal(MASTER, INK, PEAKING_DEEP))
+    write(f"{out}/procam-horizontal-dark.svg", horizontal(REVERSED, PAPER, PEAKING))
+    write(f"{out}/procam-stacked.svg", stacked(MASTER, INK, PEAKING_DEEP))
+    write(f"{out}/procam-stacked-dark.svg", stacked(REVERSED, PAPER, PEAKING))
     write(f"{out}/procam-wordmark.svg", word(INK))
     write(f"{out}/procam-wordmark-dark.svg", word(PAPER))
     # App icon master: reversed mark on black, 66 % of the tile.
     tile = (f'<rect width="256" height="256" rx="56" fill="#000000"/>'
-            f'<g transform="translate(128 128) scale(0.66) translate(-128 -128)">{REVERSED.body(PAPER, SAFELIGHT)}</g>')
+            f'<g transform="translate(128 128) scale(0.66) translate(-128 -128)">{REVERSED.body(PAPER, PEAKING)}</g>')
     write(f"{out}/procam-app-icon.svg", svg(256, 256, tile, "ProCam app icon"))
     # Favicon: the small-size cut, larger on its tile, so it reads on light and dark tabs alike.
     fav = (f'<rect width="256" height="256" rx="56" fill="#000000"/>'
-           f'<g transform="translate(128 128) scale(0.8) translate(-128 -128)">{SMALL.body(PAPER, SAFELIGHT)}</g>')
+           f'<g transform="translate(128 128) scale(0.8) translate(-128 -128)">{SMALL.body(PAPER, PEAKING)}</g>')
     write(f"{out}/procam-favicon.svg", svg(256, 256, fav, "ProCam favicon"))
 
     # Adaptive icon: 108 dp canvas, the mark inside the 66 dp safe circle (radius 24: the 48 dp keyline circle).
     fg = fitted(REVERSED, 108, 24.0)
     write(f"{RES}/ic_launcher_foreground.xml", android_vector(
-        [(PAPER, fg.disk), (SAFELIGHT, fg.arc)], 108, 108, "ProCam mark: a sharp edge lit by focus peaking."))
+        [(PAPER, fg.disk), (PEAKING, fg.arc)], 108, 108, "ProCam mark: a sharp edge lit by focus peaking."))
     write(f"{RES}/ic_launcher_monochrome.xml", android_vector(
         [("#FFFFFF", fg.disk), ("#FFFFFF", fg.arc)], 108, 108, "ProCam mark, one colour (themed icons)."))
     # The mark on its own, for in-app use (24 dp grid, full bleed).
     inapp = fitted(REVERSED, 24, 11.5)
     write(f"{RES}/procam_mark.xml", android_vector(
-        [(PAPER, inapp.disk), (SAFELIGHT, inapp.arc)], 24, 24, "ProCam mark."))
+        [(PAPER, inapp.disk), (PEAKING, inapp.arc)], 24, 24, "ProCam mark."))
     print("ok")
 
 

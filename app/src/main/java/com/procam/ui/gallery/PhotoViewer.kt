@@ -344,7 +344,7 @@ private fun RoundIcon(icon: ImageVector, description: String, onClick: () -> Uni
     }
 }
 
-/** An action of the viewer's glass toolbar. Active (the info panel open): amber disc, black glyph. */
+/** An action of the viewer's glass toolbar. Active (the info panel open): accent disc, black glyph. */
 @Composable
 private fun ViewerAction(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
     val motion = LocalMotion.current
@@ -397,7 +397,7 @@ private fun InfoCard(item: GalleryItem, modifier: Modifier = Modifier) {
             )
             if (exposure.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                Text(exposure.joinToString("   "), style = ProType.Value, color = ProColors.Safelight)
+                Text(exposure.joinToString("   "), style = ProType.Value, color = ProColors.Accent)
             }
             if (item.isVideo) {
                 val line = listOfNotNull(
@@ -407,7 +407,7 @@ private fun InfoCard(item: GalleryItem, modifier: Modifier = Modifier) {
                 )
                 if (line.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    Text(line.joinToString("   "), style = ProType.Value, color = ProColors.Safelight)
+                    Text(line.joinToString("   "), style = ProType.Value, color = ProColors.Accent)
                 }
             } else if (i.width != null && i.height != null) {
                 Spacer(Modifier.height(6.dp))

@@ -116,7 +116,7 @@ private fun ReportButton(
         modifier
             .heightIn(min = 52.dp)
             .clip(ProShapes.Pill)
-            .background(if (primary) ProColors.Safelight else ProColors.Fill)
+            .background(if (primary) ProColors.Accent else ProColors.Fill)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -101,7 +101,7 @@ import kotlin.math.abs
 
 /**
  * Shutter: a white ring and disc. Press squishes the disc (fastSpatial). While a timer counts down
- * the disc morphs into a red rounded square (tap again to cancel); during a long exposure an amber
+ * the disc morphs into a red rounded square (tap again to cancel); during a long exposure an accent
  * arc fills the ring on the exposure's own clock (linear on purpose: it encodes time).
  * In the video modes the disc is red (record) and becomes the red stop square while recording.
  *
@@ -211,7 +211,7 @@ fun ShutterButton(
         drawCircle(ProColors.Label, radius = r - ring / 2f, style = Stroke(ring))
         if (exposure != null) {
             drawArc(
-                color = ProColors.Safelight,
+                color = ProColors.Accent,
                 startAngle = -90f, sweepAngle = 360f * progress, useCenter = false,
                 topLeft = Offset(ring / 2f, ring / 2f), size = Size(size.width - ring, size.height - ring),
                 style = Stroke(ring),
@@ -299,7 +299,7 @@ fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bool
 
 /**
  * PHOTO / PRO / VIDEO / PRO VIDEO on a clear glass capsule. A darker raised thumb slides under the
- * selected word (fastSpatial), which turns amber: the accent stays legible on the thumb (9:1).
+ * selected word (fastSpatial), which turns to the accent: it stays legible on the thumb (11:1).
  */
 @Composable
 fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -349,7 +349,7 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             CaptureMode.entries.forEach { m ->
                 val selected = m == mode
-                val color by animateColorAsState(if (selected) ProColors.Safelight else ProColors.Label, motion.defaultEffects(), label = "modeColor")
+                val color by animateColorAsState(if (selected) ProColors.Accent else ProColors.Label, motion.defaultEffects(), label = "modeColor")
                 val press = remember { MutableInteractionSource() }
                 Box(
                     Modifier
@@ -471,11 +471,11 @@ fun LensPills(
                         Icon(
                             Icons.Rounded.LocalFlorist,
                             contentDescription = null,
-                            tint = if (isSel) ProColors.Safelight else ProColors.Label,
+                            tint = if (isSel) ProColors.Accent else ProColors.Label,
                             modifier = Modifier.size(16.dp),
                         )
                     } else {
-                        Text(text, style = ProType.Caption, color = if (isSel) ProColors.Safelight else ProColors.Label)
+                        Text(text, style = ProType.Caption, color = if (isSel) ProColors.Accent else ProColors.Label)
                     }
                 }
             }

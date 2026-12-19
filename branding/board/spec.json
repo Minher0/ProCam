@@ -6,7 +6,7 @@
   "criteria": "Réussite : se distingue des icônes d'appareil photo, reconnaissable à 16 px, fonctionne en une couleur et sur le noir de l'app.",
   "mockups": ["app-icon", "favicon-tab", "website", "social", "sticker", "business-card"],
   "nav": ["Fonctions", "RAW", "Télécharger"],
-  "brand_color": "#FFB340",
+  "brand_color": "#9FE870",
   "tile_color": "#000000",
   "greyscale": false,
   "final": true,
@@ -27,7 +27,7 @@
       "rationale": [
         "Dit ce que fait ProCam (la netteté maîtrisée) sans dessiner un appareil",
         "Deux formes, deux couleurs : lisible à 16 px et en une seule couleur",
-        "L'ambre « Safelight » de l'app devient la couleur de la marque"
+        "Le vert « peaking » de l'app, la couleur d'un bord net, devient celle de la marque"
       ]
     }
   ],

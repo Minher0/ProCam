@@ -430,7 +430,7 @@ fun Viewfinder(
             AnimatedVisibility(state.aeAfLocked, enter = motion.popupIn(androidx.compose.ui.graphics.TransformOrigin.Center), exit = motion.fadeOutEffect()) {
                 Box(
                     Modifier
-                        .background(ProColors.Safelight, ProShapes.Pill)
+                        .background(ProColors.Accent, ProShapes.Pill)
                         .clickable { vm.clearFocusLock() }
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
@@ -514,7 +514,7 @@ fun BurstBadge(count: Int, modifier: Modifier = Modifier) {
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.BurstMode, contentDescription = null, tint = ProColors.Safelight, modifier = Modifier.size(16.dp))
+        Icon(Icons.Outlined.BurstMode, contentDescription = null, tint = ProColors.Accent, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             count.toString(),
@@ -555,13 +555,13 @@ fun NightPill(p: NightProgress) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.ModeNight, contentDescription = null, tint = ProColors.Safelight, modifier = Modifier.size(16.dp))
+            Icon(Icons.Outlined.ModeNight, contentDescription = null, tint = ProColors.Accent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Text(text, style = ProType.Footnote, color = ProColors.Label)
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.width(140.dp).height(3.dp).clip(ProShapes.Pill).background(ProColors.Fill)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(ProShapes.Pill).background(ProColors.Safelight))
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(ProShapes.Pill).background(ProColors.Accent))
         }
     }
 }

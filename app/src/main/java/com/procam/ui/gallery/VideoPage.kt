@@ -181,7 +181,7 @@ internal fun VideoPage(
     }
 }
 
-/** Elapsed time, a thin amber progress line, total time. */
+/** Elapsed time, a thin accent progress line, total time. */
 @Composable
 private fun PlaybackBar(position: Long, duration: Long, progress: Float, playing: Boolean, modifier: Modifier = Modifier) {
     Row(
@@ -205,7 +205,7 @@ private fun PlaybackBar(position: Long, duration: Long, progress: Float, playing
                 .drawBehind {
                     val r = CornerRadius(size.height / 2f)
                     drawRoundRect(ProColors.Label.copy(alpha = 0.3f), cornerRadius = r)
-                    drawRoundRect(ProColors.Safelight, Offset.Zero, Size(size.width * progress, size.height), r)
+                    drawRoundRect(ProColors.Accent, Offset.Zero, Size(size.width * progress, size.height), r)
                 },
         )
         Spacer(Modifier.width(10.dp))

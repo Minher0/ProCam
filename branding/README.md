@@ -3,7 +3,7 @@
 ![](svg/procam-horizontal.svg)
 
 **L'idée — « Bord net » :** un sujet net, son contour allumé comme par le focus peaking. Le disque est le
-sujet, l'arc ambre est le bord qui « s'allume » quand la mise au point est juste. Le logo dit ce que fait
+sujet, l'arc vert est le bord qui « s'allume » quand la mise au point est juste. Le logo dit ce que fait
 ProCam, la netteté maîtrisée, sans dessiner un appareil photo, un objectif ou un diaphragme (les clichés de
 la catégorie).
 
@@ -14,12 +14,12 @@ la catégorie).
 | Dossier | Contenu |
 |---|---|
 | `svg/` | Masters : symbole, version petites tailles, lockups horizontal et empilé, nom seul, icône d'app, favicon — chacun en version fond clair et fond sombre (`-dark`) |
-| `export/` | Versions une couleur (noir, blanc, ambre, ambre foncé) en SVG et PNG |
+| `export/` | Versions une couleur (noir, blanc, vert, vert foncé) en SVG et PNG ; `build_exports.py` les refait, avec les icônes web |
 | `export/web/` | `favicon.ico`, `favicon.svg`, PNG 16/32/48, `apple-touch-icon.png`, icônes 192/512 et maskable, `site.webmanifest`, `head-snippet.html` |
 | `board/` | Planche de présentation (`board.html`) et ses diapositives PNG (les maquettes sont illustratives : noms, adresses et domaine sont fictifs) |
 | `build_logo.py` | Le générateur : toute la géométrie vient de lui, y compris l'icône Android (`app/src/main/res/drawable/ic_launcher_*.xml`, `procam_mark.xml`) |
 
-Pour modifier le logo, changez `build_logo.py` puis lancez `python3 branding/build_logo.py`.
+Pour modifier le logo, changez `build_logo.py` puis lancez `python3 branding/build_logo.py`, puis `python3 branding/build_exports.py` (PNG et icônes web, avec le Chromium de Playwright et ImageMagick).
 
 ## Construction
 
@@ -39,14 +39,14 @@ Le nom « procam » est dessiné sur mesure, en minuscules géométriques constr
 
 | Nom | HEX | RGB | Usage |
 |---|---|---|---|
-| Safelight | `#FFB340` | 255 179 64 | L'arc, sur fond sombre (11,8:1 sur noir) |
-| Safelight foncé | `#B86E00` | 184 110 0 | L'arc, sur fond clair (4,0:1 sur blanc) |
+| Vert peaking | `#9FE870` | 159 232 112 | L'arc, sur fond sombre (14,3:1 sur noir) |
+| Vert peaking foncé | `#427C1D` | 66 124 29 | L'arc, sur fond clair (5,1:1 sur blanc) |
 | Encre | `#111111` | 17 17 17 | Disque et nom, sur fond clair |
 | Papier | `#F5F5F7` | 245 245 247 | Disque et nom, sur fond sombre |
 | Noir | `#000000` | 0 0 0 | Fond de l'icône et de l'app |
 
-L'ambre `#FFB340` est trop pâle sur blanc (1,8:1) : sur fond clair, utilisez toujours l'ambre foncé.
-En une seule couleur (noir, blanc ou ambre), le logo fonctionne tel quel : l'espace entre le disque et
+Le vert `#9FE870` est trop pâle sur blanc (1,5:1) : sur fond clair, utilisez toujours le vert foncé.
+En une seule couleur (noir, blanc ou vert), le logo fonctionne tel quel : l'espace entre le disque et
 l'arc suffit à les séparer.
 
 ## Règles d'usage
@@ -58,12 +58,12 @@ l'arc suffit à les séparer.
 - **Fonds autorisés** : blanc ou clair (version standard), noir ou très sombre (version `-dark`), photo
   uniquement sur une zone calme et suffisamment contrastée, sinon placez le logo sur une pastille noire.
 - **À éviter** : changer les couleurs ou l'angle de l'arc, séparer l'arc du disque, ajouter une ombre,
-  un contour ou un dégradé, déformer, réécrire « procam » dans une autre police, mettre l'arc ambre clair
+  un contour ou un dégradé, déformer, réécrire « procam » dans une autre police, mettre l'arc vert clair
   sur fond blanc.
 
 ## Icône Android
 
-Icône adaptative : fond noir, symbole « Papier + Safelight » inscrit dans le cercle de 48 dp (au centre du
+Icône adaptative : fond noir, symbole « Papier + vert peaking » inscrit dans le cercle de 48 dp (au centre du
 canevas de 108 dp), et une version monochrome pour les icônes à thème d'Android 13+. Elle est générée par
 `build_logo.py`.
 
