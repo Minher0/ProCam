@@ -187,6 +187,9 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: Update
     }
 }
 
+/** The lens buttons' row: 48 dp capsule and 10 dp below it. */
+private val LensSlotHeight = 58.dp
+
 private fun toast(context: android.content.Context, text: Int) =
     Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
@@ -255,13 +258,18 @@ fun CameraScreenContent(
             // 3:4 for stills, 9:16 for video (height over width of the landscape sensor size).
             val ratio = state.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
             var bottomChrome by remember { mutableIntStateOf(0) }
+            // The lens / dial / wheel slot, whose height changes as they come and go.
+            var slot by remember { mutableIntStateOf(0) }
             val density = LocalDensity.current
             BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
                 // Edge to edge, from under the status bar. When the screen has room to spare the
                 // picture slides down out from under the top bar, so a 3:4 still is covered by
                 // nothing; a 9:16 video frame fills the height and the glass floats over it.
                 val frameHeight = minOf(maxWidth / ratio, maxHeight)
-                val slack = maxHeight - frameHeight - with(density) { bottomChrome.toDp() }
+                // The picture's place depends only on the controls that stay: the zoom wheel and
+                // the Pro dial open over it without moving it (counted as the lens buttons' row).
+                val steadyChrome = with(density) { (bottomChrome - slot).toDp() } + LensSlotHeight
+                val slack = maxHeight - frameHeight - steadyChrome
                 // With still more room, a third of it goes above the picture: it sits a little lower,
                 // nearer the controls, rather than leaving one wide black band under it.
                 val target = if (slack > TopBarHeight) TopBarHeight + (slack - TopBarHeight) / 3 else slack.coerceAtLeast(0.dp)
@@ -341,27 +349,29 @@ fun CameraScreenContent(
             ) {
                 Column(Modifier.widthIn(max = 600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     // The dial while a Pro value is being set, otherwise the lens buttons.
-                    AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                        lastActive?.let { ProDialPanel(it, Modifier.padding(bottom = 8.dp)) }
-                    }
-                    AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
-                        Box(contentAlignment = Alignment.BottomCenter) {
-                            if (zoomRange != null) {
-                                ZoomWheel(wheel, state.magnification, zoomRange, wheelMajors, state.focal35AtOne)
+                    Column(Modifier.onSizeChanged { slot = it.height }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                            lastActive?.let { ProDialPanel(it, Modifier.padding(bottom = 8.dp)) }
+                        }
+                        AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
+                            Box(contentAlignment = Alignment.BottomCenter) {
+                                if (zoomRange != null) {
+                                    ZoomWheel(wheel, state.magnification, zoomRange, wheelMajors, state.focal35AtOne)
+                                }
+                                LensPills(
+                                    lenses = state.lenses,
+                                    magnification = state.magnification,
+                                    cameraId = state.cameraId,
+                                    onSelect = actions::selectLens,
+                                    modifier = Modifier.padding(bottom = 10.dp).graphicsLayer {
+                                        alpha = pillsAlpha
+                                        scaleX = pillsScale
+                                        scaleY = pillsScale
+                                        translationY = (1f - pillsScale) * 40.dp.toPx()
+                                    },
+                                    wheel = wheel.takeIf { zoomRange != null },
+                                )
                             }
-                            LensPills(
-                                lenses = state.lenses,
-                                magnification = state.magnification,
-                                cameraId = state.cameraId,
-                                onSelect = actions::selectLens,
-                                modifier = Modifier.padding(bottom = 10.dp).graphicsLayer {
-                                    alpha = pillsAlpha
-                                    scaleX = pillsScale
-                                    scaleY = pillsScale
-                                    translationY = (1f - pillsScale) * 40.dp.toPx()
-                                },
-                                wheel = wheel.takeIf { zoomRange != null },
-                            )
                         }
                     }
                     AnimatedVisibility(pro, enter = motion.expandIn(), exit = motion.collapseOut()) {
