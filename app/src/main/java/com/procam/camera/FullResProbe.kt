@@ -61,6 +61,10 @@ class FullResProbe(private val manager: CameraManager) {
         val streamTags: Map<String, Int> = emptyMap(),
         /** Size the stock camera announces on its full-size still ([EXPECT_SIZE_TAG]). */
         val expectSize: Size? = null,
+        /** A YUV output at the binned size, which the stock camera adds to its full-size sessions. */
+        val binningYuv: Size? = null,
+        /** Also send the still to [binningYuv]. */
+        val stillToBinning: Boolean = false,
         /** Lists every vendor value the camera returns, and its default still settings. */
         val dumpAll: Boolean = false,
         /** Full image statistics; otherwise only the size and the filled part. */
@@ -78,7 +82,7 @@ class FullResProbe(private val manager: CameraManager) {
     }
 
     private suspend fun StringBuilder.probe(cameraId: String) {
-        appendLine("== Test pleine définition (expérimental, essai 4 : recette de l'appli Xiaomi) ==")
+        appendLine("== Test pleine définition (expérimental, essai 5 : recette Xiaomi avec flux regroupé) ==")
         val c = runCatching { manager.getCameraCharacteristics(cameraId) }.getOrElse {
             appendLine("Caractéristiques illisibles : ${it.javaClass.simpleName} ${it.message.orEmpty()}")
             return
@@ -113,28 +117,28 @@ class FullResProbe(private val manager: CameraManager) {
         val listed = large.filter { it.first in rawFormats }.maxByOrNull { it.second.toLong() * it.third }
         val full = listed?.let { Size(it.second, it.third) } ?: Size(binned.width * 4, binned.height * 4)
         val listedFormat = listed?.first ?: ImageFormat.RAW_SENSOR
-        val jpeg = large.filter { it.first == ImageFormat.JPEG }.maxByOrNull { it.second.toLong() * it.third }
-            ?.let { Size(it.second, it.third) } ?: full
 
         val attempts = mutableListOf<Attempt>()
         attempts += Attempt("Référence ${mpLabel(binned)}", cameraId, binned, ImageFormat.RAW_SENSOR, fullStats = false)
-        val superRemosaic = mapOf(SUPER_REMOSAIC_TAG to 1)
+        // Round 5: the stock app's full-size sessions also carry a YUV stream at the binned size.
         val remosaicOn = mapOf(REMOSAIC_TAG to 1)
-        fun recipe(label: String, mode: Int, format: Int, size: Size, still: Boolean = true) = Attempt(
-            label, cameraId, size, format, null, mode, USAGE_FULL_SIZE,
-            sessionTags = superRemosaic,
+        fun recipe(label: String, mode: Int, format: Int, still: Boolean = true, toBinning: Boolean = false) = Attempt(
+            label, cameraId, full, format, null, mode, USAGE_FULL_SIZE,
             stillTags = if (still) remosaicOn else emptyMap(),
-            expectSize = if (still) size else null,
-            fullStats = format != ImageFormat.JPEG,
+            expectSize = if (still) full else null,
+            binningYuv = binned,
+            stillToBinning = toBinning,
+            fullStats = true,
         )
-        attempts += recipe("Ultra Pixel (36868), recette complète", VENDOR_MODE_200MP, listedFormat, full)
-        attempts += recipe("Ultra Pixel (33011), recette complète", MODE_ULTRA_PIXEL, listedFormat, full)
-        attempts += recipe("Pro Ultra Pixel RAW (36876), recette complète", MODE_PRO_ULTRA_PIXEL_RAW, listedFormat, full)
-        attempts += recipe("Ultra Pixel (36868), session seule", VENDOR_MODE_200MP, ImageFormat.RAW10, full, still = false)
-        if (listedFormat != ImageFormat.RAW10) {
-            attempts += recipe("Ultra Pixel (36868), recette complète en RAW10", VENDOR_MODE_200MP, ImageFormat.RAW10, full)
+        attempts += recipe("Ultra Pixel (36868) + YUV regroupé, remosaic", VENDOR_MODE_200MP, listedFormat)
+        attempts += recipe("Ultra Pixel (36868) + YUV regroupé, sans remosaic", VENDOR_MODE_200MP, listedFormat, still = false)
+        attempts += recipe("Ultra Pixel (33011) + YUV regroupé, remosaic", MODE_ULTRA_PIXEL, listedFormat)
+        attempts += recipe("Photo Xiaomi (32769) + YUV regroupé, remosaic", MODE_MIUI_BACK, listedFormat)
+        attempts += recipe("Photo Xiaomi (36869) + YUV regroupé, remosaic", MODE_ALGO_UP_NORMAL, listedFormat)
+        attempts += recipe("Ultra Pixel (36868), prise aussi vers le YUV regroupé", VENDOR_MODE_200MP, listedFormat, toBinning = true)
+        if (listedFormat != ImageFormat.RAW_SENSOR) {
+            attempts += recipe("Ultra Pixel (36868) + YUV regroupé, remosaic, RAW16", VENDOR_MODE_200MP, ImageFormat.RAW_SENSOR)
         }
-        attempts += recipe("Ultra Pixel (36868), JPEG du téléphone", VENDOR_MODE_200MP, ImageFormat.JPEG, jpeg)
 
         for ((i, a) in attempts.withIndex()) {
             append("${i + 1}. ${a.label} · ${formatName(a.format)} ${a.size.width}×${a.size.height}")
@@ -165,6 +169,7 @@ class FullResProbe(private val manager: CameraManager) {
         var session: CameraCaptureSession? = null
         var raw: ImageReader? = null
         var yuv: ImageReader? = null
+        var binning: ImageReader? = null
         try {
             raw = ImageReader.newInstance(a.size.width, a.size.height, a.format, 1, a.usage)
             // Xiaomi's camera fails every request of these sessions without a small YUV output.
@@ -181,8 +186,13 @@ class FullResProbe(private val manager: CameraManager) {
             val rawOut = OutputConfiguration(raw.surface)
             if (a.useCase != null && Build.VERSION.SDK_INT >= 33) rawOut.streamUseCase = a.useCase
             val yuvOut = OutputConfiguration(yuv.surface)
+            binning = a.binningYuv?.let { b ->
+                ImageReader.newInstance(b.width, b.height, ImageFormat.YUV_420_888, 2).apply {
+                    setOnImageAvailableListener({ r -> r.acquireLatestImage()?.close() }, handler)
+                }
+            }
             val configured = CompletableDeferred<CameraCaptureSession>()
-            val config = SessionConfiguration(a.sessionMode, listOf(rawOut, yuvOut), executor, object : CameraCaptureSession.StateCallback() {
+            val config = SessionConfiguration(a.sessionMode, listOfNotNull(rawOut, yuvOut, binning?.let { OutputConfiguration(it.surface) }), executor, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     if (!configured.complete(s)) s.close()
                 }
@@ -212,6 +222,7 @@ class FullResProbe(private val manager: CameraManager) {
                 .map { k -> "   [défaut prise] ${k.name} = ${vendorValue(k.name, runCatching { stillBuilder.get(k) }.getOrNull())}" } else emptyList()
             stillBuilder.addTarget(raw.surface)
             stillBuilder.addTarget(yuv.surface)
+            if (a.stillToBinning) binning?.let { stillBuilder.addTarget(it.surface) }
             (a.streamTags + a.stillTags).forEach { (name, v) ->
                 val note = setVendor(stillBuilder, name, v, "prise")
                 if (name !in a.streamTags) notes += note
@@ -278,6 +289,7 @@ class FullResProbe(private val manager: CameraManager) {
             runCatching { device?.close() }
             runCatching { raw?.close() }
             runCatching { yuv?.close() }
+            runCatching { binning?.close() }
         }
     }
 
@@ -475,6 +487,9 @@ class FullResProbe(private val manager: CameraManager) {
         const val EXPECT_SIZE_TAG = "com.xiaomi.qcfa.expectSize"
         /** Stock camera session modes: Ultra Pixel without its algorithm engine, and Pro Ultra Pixel RAW. */
         const val MODE_ULTRA_PIXEL = 33011
+        /** Stock camera photo modes, where it switches to full size when it detects a remosaic scene. */
+        const val MODE_MIUI_BACK = 32769
+        const val MODE_ALGO_UP_NORMAL = 36869
         const val MODE_PRO_ULTRA_PIXEL_RAW = 36876
         private const val LARGE_PIXELS = 40_000_000L
         private val STREAM_LISTS = listOf(
