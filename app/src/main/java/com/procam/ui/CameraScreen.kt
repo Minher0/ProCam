@@ -253,7 +253,7 @@ fun CameraScreenContent(
                             active = state.activeVideo,
                             support = state.videoSupport,
                             slowMotion = state.slowMotionSupport,
-                            highSpeedInVideoMode = state.mode.pro && state.info?.highSpeedRanges?.isNotEmpty() == true,
+                            highSpeedInVideoMode = state.mode.pro && !state.settings.gyroflow && state.info?.highSpeedRanges?.isNotEmpty() == true,
                         )
                     } else null,
                     // The session type is ProCam's to choose again from what is asked.

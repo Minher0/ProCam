@@ -281,14 +281,15 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
      * Every size / real-time frame rate / codec this camera and the phone's encoders can record.
      * A rate the camera's auto-exposure cannot hold is still offered when the sensor can be driven
      * by hand: ProCam then meters the video itself. In Video (not Pro), a rate the regular stream
-     * cannot reach comes from the high-speed mode when it offers a multiple of it (60 from 120).
+     * cannot reach comes from the high-speed mode when it offers a multiple of it (60 from 120),
+     * when [highSpeed] allows it (not in Pro, nor when filming for Gyroflow).
      */
-    private fun videoSupportFor(info: CameraInfo, pro: Boolean) = supportCache.getOrPut(info.id to pro) {
+    private fun videoSupportFor(info: CameraInfo, highSpeed: Boolean) = supportCache.getOrPut(info.id to highSpeed) {
         (info.videoMaxFps.keys + info.highSpeedRanges.keys).associateWith { size ->
             val regular = info.videoMaxFps[size] ?: 0
             VideoSpec.FRAME_RATES.filter { fps ->
                 (fps <= regular && (info.aeSupports(fps) || info.manualSensor)) ||
-                    (!pro && fps > regular && VideoSpec.highSpeedRateFor(fps, info.highSpeedFixedRates(size)) != null)
+                    (highSpeed && fps > regular && VideoSpec.highSpeedRateFor(fps, info.highSpeedFixedRates(size)) != null)
             }.associateWith { fps -> VideoCodec.entries.filter { EncoderSupport.supports(it, size, fps) }.toSet() }
                 .filterValues { it.isNotEmpty() }
         }.filterValues { it.isNotEmpty() }
@@ -307,8 +308,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private fun withVideo(s: CameraUiState): CameraUiState {
         val info = s.info
         if (info == null || !s.mode.video) return s.copy(activeVideo = null)
-        val support = videoSupportFor(info, s.mode.pro)
-        val slow = if (s.mode.pro) emptyMap() else slowMotionSupportFor(info)
+        // Filming for Gyroflow: only real-time rates of the regular stream, whose frames keep the
+        // camera's timestamps (slow motion and 60 from the high-speed mode retime them).
+        val gyroflow = s.settings.gyroflow
+        val support = videoSupportFor(info, highSpeed = !s.mode.pro && !gyroflow)
+        val slow = if (s.mode.pro || gyroflow) emptyMap() else slowMotionSupportFor(info)
         val requested = s.settings.video
         val maxFps = support.mapValues { (_, rates) -> rates.keys.max() }
         val chosen = requested.takeIf { it.slowMotion > 0 }?.let { VideoSpec.resolveSlowMotion(it, slow) }
@@ -559,7 +563,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         // Photo <-> video changes the preview and the session; so do another video format, the
         // electronic stabilisation (a session parameter) and another photo shape.
         val reopen = before.mode.video != next.mode.video ||
-            (next.mode.video && (before.settings.video != next.video || before.settings.eisFor(next.mode) != next.eisFor(next.mode))) ||
+            (next.mode.video && (before.settings.video != next.video || before.settings.gyroflow != next.gyroflow ||
+                before.settings.eisFor(next.mode) != next.eisFor(next.mode))) ||
             (!next.mode.video && before.settings.photoRatio != next.photoRatio)
         if (reopen) {
             mutate(push = false) { withVideo(it.copy(switching = true)) }
