@@ -31,10 +31,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.procam.R
 import com.procam.gallery.GalleryItem
+import com.procam.gallery.GalleryEntry
+import androidx.compose.runtime.key
 import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.Motion
 
-/** Where the gallery is: closed, the grid, the viewer on one photo, or the viewer over the grid. */
+/**
+ * Where the gallery is: closed, the grid, the viewer on one photo, or the viewer over the grid;
+ * inside a [burst] (its own grid and viewer, over its frames) or across the whole gallery.
+ */
 @Immutable
 data class GalleryRoute(
     val grid: Boolean = false,
@@ -42,15 +47,19 @@ data class GalleryRoute(
     /** Where the viewer grows from (the camera thumbnail or the tapped grid cell). */
     val originX: Float = 0.5f,
     val originY: Float = 0.5f,
+    val burst: String? = null,
 ) {
     val open: Boolean get() = grid || viewerKey != null
     val origin: TransformOrigin get() = TransformOrigin(originX, originY)
 
     companion object {
         val Saver = Saver<GalleryRoute, List<Any>>(
-            save = { listOf(it.grid, it.viewerKey ?: -1L, it.originX, it.originY) },
+            save = { listOf(it.grid, it.viewerKey ?: -1L, it.originX, it.originY, it.burst ?: "") },
             restore = {
-                GalleryRoute(it[0] as Boolean, (it[1] as Long).takeIf { k -> k >= 0 }, it[2] as Float, it[3] as Float)
+                GalleryRoute(
+                    it[0] as Boolean, (it[1] as Long).takeIf { k -> k >= 0 }, it[2] as Float, it[3] as Float,
+                    (it.getOrNull(4) as String?)?.takeIf { b -> b.isNotEmpty() },
+                )
             },
         )
     }
@@ -78,7 +87,7 @@ fun GalleryHost(
     items: List<GalleryItem>?,
     route: GalleryRoute,
     onRoute: (GalleryRoute) -> Unit,
-    onDelete: (GalleryItem, onConsent: (android.content.IntentSender) -> Unit) -> Unit,
+    onDelete: (List<GalleryItem>, onConsent: (android.content.IntentSender) -> Unit) -> Unit,
     onRefresh: () -> Unit,
     onMessage: (Int) -> Unit,
 ) {
@@ -96,20 +105,40 @@ fun GalleryHost(
         onRefresh()
     }
 
-    BackHandler(enabled = route.viewerKey != null) { onRoute(route.copy(viewerKey = null)) }
-    BackHandler(enabled = route.grid && route.viewerKey == null) { onRoute(GalleryRoute()) }
+    // Bursts gather into one cell; inside one, its frames in shooting order.
+    val entries = remember(items) { items?.let(GalleryEntry::group) }
+    val burstEntry = entries?.firstOrNull { it.isBurst && it.burst == route.burst }
+    val bursts = remember(entries) { entries.orEmpty().filter { it.isBurst }.associateBy { it.key } }
+    val deleteMany: (List<GalleryItem>) -> Unit = { list ->
+        onDelete(list) { sender -> consent.launch(IntentSenderRequest.Builder(sender).build()) }
+    }
 
-    // Close the viewer once the last photo is gone; otherwise it shows the next one.
-    LaunchedEffect(items, route.viewerKey) {
+    BackHandler(enabled = route.viewerKey != null) { onRoute(route.copy(viewerKey = null)) }
+    BackHandler(enabled = route.grid && route.viewerKey == null && route.burst != null) { onRoute(route.copy(burst = null)) }
+    BackHandler(enabled = route.grid && route.viewerKey == null && route.burst == null) { onRoute(GalleryRoute()) }
+
+    // Close the viewer once the last photo is gone; otherwise it shows the next one. A burst
+    // deleted (or down to one frame) gives way to the whole gallery.
+    LaunchedEffect(items, route.viewerKey, route.burst) {
         if (route.viewerKey != null && items != null && items.isEmpty()) onRoute(route.copy(viewerKey = null))
+        if (route.burst != null && entries != null && burstEntry == null) onRoute(route.copy(burst = null, viewerKey = null))
     }
 
     AnimatedVisibility(route.grid, enter = motion.pageIn(), exit = motion.pageOut()) {
         GalleryGrid(
-            items = items,
-            onBack = { onRoute(GalleryRoute()) },
-            onOpen = { item, origin -> onRoute(route.copy(viewerKey = item.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY)) },
-            showAccessFooter = !accessGranted,
+            entries = if (route.burst != null) burstEntry?.items?.map { GalleryEntry(listOf(it)) } else entries,
+            burst = burstEntry.takeIf { route.burst != null },
+            onBack = { onRoute(if (route.burst != null) route.copy(burst = null) else GalleryRoute()) },
+            onOpen = { entry, origin ->
+                if (entry.isBurst) {
+                    onRoute(route.copy(burst = entry.burst))
+                } else {
+                    onRoute(route.copy(viewerKey = entry.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY))
+                }
+            },
+            onShare = { list -> shareMany(context, list, onMessage) },
+            onDelete = deleteMany,
+            showAccessFooter = !accessGranted && route.burst == null,
             onRequestAccess = { access.launch(photoPermissions()) },
         )
     }
@@ -123,19 +152,23 @@ fun GalleryHost(
         enter = motion.detailIn(origin),
         exit = motion.detailOut(origin),
     ) {
-        val list = items.orEmpty()
+        // Across the gallery a burst is one page (its first frame); inside it, every frame.
+        val list = if (route.burst != null) burstEntry?.items.orEmpty() else entries.orEmpty().map { it.cover }
         val key = lastKey ?: list.firstOrNull()?.key ?: return@AnimatedVisibility
-        PhotoViewer(
-            items = list,
-            startKey = key,
-            onClose = { onRoute(route.copy(viewerKey = null)) },
-            onShowGrid = { onRoute(route.copy(grid = true, viewerKey = null, originX = 0.5f, originY = 0.5f)) },
-            onShare = { share(context, it, onMessage) },
-            onOpenWith = { openWith(context, it, onMessage) },
-            onDelete = { item ->
-                onDelete(item) { sender -> consent.launch(IntentSenderRequest.Builder(sender).build()) }
-            },
-        )
+        key(route.burst) {
+            PhotoViewer(
+                items = list,
+                startKey = key,
+                onClose = { onRoute(route.copy(viewerKey = null)) },
+                onShowGrid = { onRoute(route.copy(grid = true, viewerKey = null, originX = 0.5f, originY = 0.5f)) },
+                onShare = { share(context, it, onMessage) },
+                onOpenWith = { openWith(context, it, onMessage) },
+                // Deleting a burst's cover across the gallery deletes the burst, as it shows as one.
+                onDelete = { item -> deleteMany(if (route.burst == null) bursts[item.key]?.items ?: listOf(item) else listOf(item)) },
+                burstSize = { item -> if (route.burst == null) bursts[item.key]?.items?.size ?: 1 else 1 },
+                onOpenBurst = { item -> bursts[item.key]?.let { onRoute(route.copy(grid = true, viewerKey = null, burst = it.burst)) } },
+            )
+        }
     }
 }
 
@@ -160,6 +193,27 @@ private fun share(context: Context, item: GalleryItem, onMessage: (Int) -> Unit)
     val send = Intent(Intent.ACTION_SEND)
         .setType(context.contentResolver.getType(uri) ?: "image/*")
         .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(Intent.createChooser(send, context.getString(R.string.action_share)))
+    } catch (e: ActivityNotFoundException) {
+        onMessage(R.string.msg_no_app)
+    }
+}
+
+/** Shares several photos at once: the JPEG of each when there is one, else its DNG or video. */
+private fun shareMany(context: Context, items: List<GalleryItem>, onMessage: (Int) -> Unit) {
+    if (items.isEmpty()) return
+    if (items.size == 1) return share(context, items.first(), onMessage)
+    val uris = ArrayList(items.map { it.primary })
+    val type = when {
+        items.all { it.isVideo } -> "video/*"
+        items.none { it.isVideo } -> "image/*"
+        else -> "*/*"
+    }
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE)
+        .setType(type)
+        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
         context.startActivity(Intent.createChooser(send, context.getString(R.string.action_share)))

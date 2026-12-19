@@ -61,6 +61,8 @@ Appareil photo Android avec mode **Pro** (ISO, vitesse, balance des blancs, mise
   - infos de prise de vue, partage, « Ouvrir avec », suppression avec confirmation ;
   - grille de toutes les photos et vidéos, avec un repère RAW et la durée des vidéos ;
   - lecture des vidéos dans l'app (toucher pour mettre en pause, barre de progression).
+  - rafales regroupées en une case (badge avec le nombre de photos ; un tap ouvre la rafale) ;
+  - sélection multiple (bouton « Sélectionner » ou appui long) pour partager ou supprimer plusieurs photos d’un coup.
 - Déclencheur silencieux : aucun son, seulement un clignement du viseur et une vibration (désactivable).
 - Interface en anglais et en français.
 

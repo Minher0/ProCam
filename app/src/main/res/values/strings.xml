@@ -219,4 +219,34 @@
     <string name="msg_burst_saved">Burst saved (%1$d)</string>
     <string name="msg_burst_partial">Burst incomplete, saved: %1$d of %2$d</string>
     <string name="cd_burst_count">Burst in progress: %1$d</string>
+    <string name="cd_back_to_photos">Back to photos</string>
+    <string name="action_select">Select</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_deselect_all">Deselect all</string>
+    <string name="burst_title">Burst</string>
+    <string name="delete_title_many">Delete the selection?</string>
+    <string name="state_selected">Selected</string>
+    <string name="state_not_selected">Not selected</string>
+    <string name="delete_title_burst">Delete this burst?</string>
+    <string name="cd_open_burst">Show every photo of the burst</string>
+    <plurals name="gallery_selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <plurals name="delete_body_many">
+        <item quantity="one">%d photo will be deleted, with its JPEG and DNG.</item>
+        <item quantity="other">The %d photos will be deleted, with their JPEG and DNG.</item>
+    </plurals>
+    <plurals name="delete_body_burst">
+        <item quantity="one">%d photo will be deleted, with its JPEG and DNG.</item>
+        <item quantity="other">All %d photos of the burst will be deleted, with their JPEG and DNG.</item>
+    </plurals>
+    <plurals name="cd_burst_cell">
+        <item quantity="one">Burst of %1$d photo, %2$s</item>
+        <item quantity="other">Burst of %1$d photos, %2$s</item>
+    </plurals>
+    <plurals name="burst_photos">
+        <item quantity="one">Burst · %d photo</item>
+        <item quantity="other">Burst · %d photos</item>
+    </plurals>
 </resources>

@@ -42,6 +42,43 @@ data class GalleryItem(
     val primary: Uri get() = jpeg ?: video ?: raw!!
     val uris: List<Uri> get() = listOfNotNull(jpeg, raw, video)
     val isVideo: Boolean get() = video != null
+
+    /** The burst this photo belongs to (the name shared by its frames), null for a single shot. */
+    val burst: String?
+        get() = name.indexOf(MediaSaver.BURST_MARK).takeIf { it > 0 }?.let { name.substring(0, it) }
+}
+
+/**
+ * A cell of the gallery: one photo or video, or a whole burst, whose [items] run in shooting
+ * order. A burst shows its first frame ([cover]), as the camera's own galleries do.
+ */
+data class GalleryEntry(val items: List<GalleryItem>) {
+    val cover: GalleryItem get() = items.first()
+    val key: Long get() = cover.key
+    val burst: String? get() = cover.burst
+    val isBurst: Boolean get() = burst != null && items.size > 1
+    val dateTaken: Long get() = items.maxOf { it.dateTaken }
+
+    companion object {
+        /**
+         * Gathers the frames of each burst into one entry, at the place of its newest frame;
+         * everything else stays as it is, newest first. A burst left with one frame is a photo.
+         */
+        fun group(items: List<GalleryItem>): List<GalleryEntry> {
+            val bursts = items.filter { it.burst != null }.groupBy { it.burst!! }
+            val seen = HashSet<String>()
+            val out = ArrayList<GalleryEntry>()
+            for (item in items) {
+                val id = item.burst
+                if (id == null) {
+                    out += GalleryEntry(listOf(item))
+                } else if (seen.add(id)) {
+                    out += GalleryEntry(bursts.getValue(id).sortedWith(compareBy({ it.dateTaken }, { it.name })))
+                }
+            }
+            return out
+        }
+    }
 }
 
 /** Shooting data read from the file's EXIF. Any field may be missing. */
@@ -247,18 +284,30 @@ class GalleryRepository(context: Context) {
         data class Failed(val error: Throwable) : DeleteResult
     }
 
-    suspend fun delete(item: GalleryItem): DeleteResult = withContext(Dispatchers.IO) {
+    /**
+     * Deletes photos (every file of each). What this install saved goes at once; the files of an
+     * earlier install need the person's consent, asked once for all of them.
+     */
+    suspend fun delete(items: List<GalleryItem>): DeleteResult = withContext(Dispatchers.IO) {
+        val blocked = ArrayList<Uri>()
+        var recoverable: RecoverableSecurityException? = null
         try {
-            item.uris.forEach { resolver.delete(it, null, null) }
-            thumbCache.remove(item.key)
-            DeleteResult.Deleted
-        } catch (e: SecurityException) {
+            for (item in items) {
+                for (uri in item.uris) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (e: SecurityException) {
+                        blocked += uri
+                        if (e is RecoverableSecurityException) recoverable = e
+                    }
+                }
+                thumbCache.remove(item.key)
+            }
             when {
-                Build.VERSION.SDK_INT >= 30 ->
-                    DeleteResult.NeedsConsent(MediaStore.createDeleteRequest(resolver, item.uris).intentSender)
-                e is RecoverableSecurityException ->
-                    DeleteResult.NeedsConsent(e.userAction.actionIntent.intentSender)
-                else -> DeleteResult.Failed(e)
+                blocked.isEmpty() -> DeleteResult.Deleted
+                Build.VERSION.SDK_INT >= 30 -> DeleteResult.NeedsConsent(MediaStore.createDeleteRequest(resolver, blocked).intentSender)
+                recoverable != null -> DeleteResult.NeedsConsent(recoverable!!.userAction.actionIntent.intentSender)
+                else -> DeleteResult.Failed(SecurityException("Not allowed to delete ${blocked.size} files"))
             }
         } catch (e: Exception) {
             DeleteResult.Failed(e)

@@ -350,6 +350,18 @@ class ScreenshotTest {
         }
     }
 
+    /** A burst of 12 RAW + JPEG frames between the newest photo and the next. */
+    private val burstFrames = List(12) { i ->
+        GalleryItem(
+            key = 100L + i, name = "PRC_20251206_174600_000_BURST%03d".format(i + 1),
+            jpeg = Uri.parse("content://procam/b$i.jpg"), raw = Uri.parse("content://procam/b$i.dng"),
+            dateTaken = 1_765_000_000_000L - 1_800_000L + i * 120L,
+            jpegBytes = 3_400_000, rawBytes = 24_100_000,
+        )
+    }.reversed()
+    private val galleryWithBurst = listOf(galleryItems[0]) + burstFrames + galleryItems.drop(1)
+    private val galleryEntries = com.procam.gallery.GalleryEntry.group(galleryWithBurst)
+
     /** Paints a different dusk scene per photo in place of decoded files. */
     private object FakeImages : GalleryImages {
         private fun paint(key: Long, w: Int, h: Int): Bitmap {
@@ -386,12 +398,52 @@ class ScreenshotTest {
     }
 
     @Test fun galleryGrid() {
-        renderGallery { GalleryGrid(galleryItems, onBack = {}, onOpen = { _, _ -> }, showAccessFooter = true, onRequestAccess = {}) }
+        renderGallery {
+            GalleryGrid(galleryEntries, onBack = {}, onOpen = { _, _ -> }, onShare = {}, onDelete = {}, showAccessFooter = true, onRequestAccess = {})
+        }
         compose.onRoot().captureRoboImage("screenshots/09_gallery_grid.png")
     }
 
+    /** Selecting: the burst (all its frames) and two photos, the toolbar at the bottom. */
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun gallerySelection() {
+        val picked = setOf(galleryEntries[1].key, galleryEntries[2].key, galleryEntries[4].key)
+        renderGallery {
+            GalleryGrid(
+                galleryEntries, onBack = {}, onOpen = { _, _ -> }, onShare = {}, onDelete = {},
+                showAccessFooter = false, onRequestAccess = {}, initialSelection = picked,
+            )
+        }
+        compose.onRoot().captureRoboImage("screenshots/27_gallery_selection_fr.png")
+    }
+
+    /** Inside a burst: its frames in shooting order. */
+    @Test fun burstGrid() {
+        val burst = galleryEntries.first { it.isBurst }
+        renderGallery {
+            GalleryGrid(
+                burst.items.map { com.procam.gallery.GalleryEntry(listOf(it)) }, onBack = {}, onOpen = { _, _ -> },
+                onShare = {}, onDelete = {}, showAccessFooter = false, onRequestAccess = {}, burst = burst,
+            )
+        }
+        compose.onRoot().captureRoboImage("screenshots/28_burst_grid.png")
+    }
+
+    /** The viewer on a burst: one page, with the chip that opens the burst. */
+    @Test fun viewerOnBurst() {
+        val burst = galleryEntries.first { it.isBurst }
+        renderGallery {
+            PhotoViewer(
+                items = galleryEntries.map { it.cover }, startKey = burst.key,
+                onClose = {}, onShowGrid = {}, onShare = {}, onOpenWith = {}, onDelete = {},
+                burstSize = { if (it.key == burst.key) burst.items.size else 1 },
+            )
+        }
+        compose.onRoot().captureRoboImage("screenshots/29_viewer_burst.png")
+    }
+
     @Test fun galleryEmpty() {
-        renderGallery { GalleryGrid(emptyList(), onBack = {}, onOpen = { _, _ -> }, showAccessFooter = false, onRequestAccess = {}) }
+        renderGallery { GalleryGrid(emptyList(), onBack = {}, onOpen = { _, _ -> }, onShare = {}, onDelete = {}, showAccessFooter = false, onRequestAccess = {}) }
         compose.onRoot().captureRoboImage("screenshots/10_gallery_empty.png")
     }
 

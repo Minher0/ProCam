@@ -46,10 +46,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app), GalleryImages 
         }
     }
 
-    /** Deletes a photo (both files). [onConsent] receives the system dialog when one is needed. */
-    fun delete(item: GalleryItem, onConsent: (IntentSender) -> Unit, onFailed: () -> Unit) {
+    /** Deletes photos (every file of each). [onConsent] receives the system dialog when one is needed. */
+    fun delete(items: List<GalleryItem>, onConsent: (IntentSender) -> Unit, onFailed: () -> Unit) {
         viewModelScope.launch {
-            when (val r = repo.delete(item)) {
+            when (val r = repo.delete(items)) {
                 GalleryRepository.DeleteResult.Deleted -> refresh()
                 is GalleryRepository.DeleteResult.NeedsConsent -> onConsent(r.intentSender)
                 is GalleryRepository.DeleteResult.Failed -> onFailed()

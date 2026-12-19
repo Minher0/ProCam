@@ -91,6 +91,11 @@ import com.procam.ui.theme.GlassVariant
 import com.procam.ui.theme.LocalGlass
 import com.procam.ui.theme.glass
 import com.procam.ui.theme.glassPress
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BurstMode
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
@@ -115,6 +120,9 @@ fun PhotoViewer(
     onDelete: (GalleryItem) -> Unit,
     modifier: Modifier = Modifier,
     initialInfo: Boolean = false,
+    /** How many photos [GalleryItem] stands for: a burst's cover stands for the whole burst. */
+    burstSize: (GalleryItem) -> Int = { 1 },
+    onOpenBurst: (GalleryItem) -> Unit = {},
 ) {
     if (items.isEmpty()) return
     val motion = LocalMotion.current
@@ -171,7 +179,16 @@ fun PhotoViewer(
             exit = motion.fadeOutEffect(),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            ViewerTopBar(current, onClose, onShowGrid)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                ViewerTopBar(current, onClose, onShowGrid)
+                // A burst shows as its first frame: this opens all of them.
+                val size = burstSize(current)
+                AnimatedVisibility(size > 1, enter = motion.fadeInEffect(), exit = motion.fadeOutEffect()) {
+                    var last by remember { mutableIntStateOf(size) }
+                    if (size > 1) last = size
+                    BurstChip(last) { onOpenBurst(current) }
+                }
+            }
         }
         AnimatedVisibility(
             barsVisible,
@@ -211,19 +228,29 @@ fun PhotoViewer(
     }
 
     confirmDelete?.let { item ->
+        val size = burstSize(item)
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             containerColor = ProColors.Sheet,
-            title = { Text(stringResource(R.string.delete_title), style = ProType.Headline, color = ProColors.Label) },
+            title = {
+                Text(
+                    stringResource(if (size > 1) R.string.delete_title_burst else R.string.delete_title),
+                    style = ProType.Headline, color = ProColors.Label,
+                )
+            },
             text = {
                 Text(
-                    stringResource(
-                        when {
-                            item.isVideo -> R.string.delete_body_video
-                            item.jpeg != null && item.raw != null -> R.string.delete_body_both
-                            else -> R.string.delete_body_one
-                        },
-                    ),
+                    if (size > 1) {
+                        pluralStringResource(R.plurals.delete_body_burst, size, size)
+                    } else {
+                        stringResource(
+                            when {
+                                item.isVideo -> R.string.delete_body_video
+                                item.jpeg != null && item.raw != null -> R.string.delete_body_both
+                                else -> R.string.delete_body_one
+                            },
+                        )
+                    },
                     style = ProType.Subhead, color = ProColors.Label2,
                 )
             },
@@ -275,6 +302,29 @@ private fun ViewerTopBar(item: GalleryItem, onClose: () -> Unit, onShowGrid: () 
             }
         }
         RoundIcon(Icons.Outlined.GridView, stringResource(R.string.cd_all_photos), onShowGrid)
+    }
+}
+
+/** "Burst · 24 photos ›" on glass, under the date: opens the burst's own grid. */
+@Composable
+private fun BurstChip(count: Int, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val description = stringResource(R.string.cd_open_burst)
+    Row(
+        Modifier
+            .padding(top = 4.dp)
+            .heightIn(min = 44.dp)
+            .glassPress(interaction, ProShapes.Pill)
+            .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(start = 14.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.BurstMode, contentDescription = null, tint = ProColors.Label, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(pluralStringResource(R.plurals.burst_photos, count, count), style = ProType.Footnote, color = ProColors.Label)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = ProColors.Label2, modifier = Modifier.size(18.dp))
     }
 }
 

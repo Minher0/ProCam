@@ -178,8 +178,8 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: Update
                 items = items,
                 route = route,
                 onRoute = { route = it },
-                onDelete = { item, consent ->
-                    gallery.delete(item, consent) { toast(context, R.string.msg_delete_failed) }
+                onDelete = { items, consent ->
+                    gallery.delete(items, consent) { toast(context, R.string.msg_delete_failed) }
                 },
                 onRefresh = gallery::refresh,
                 onMessage = { toast(context, it) },
