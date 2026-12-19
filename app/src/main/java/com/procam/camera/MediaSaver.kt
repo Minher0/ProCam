@@ -2,7 +2,14 @@ package com.procam.camera
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.DngCreator
+import android.os.Build
+import androidx.exifinterface.media.ExifInterface
+import java.io.File
 import android.media.Image
 import android.net.Uri
 import android.os.Environment
@@ -22,6 +29,7 @@ import java.util.Locale
 class MediaSaver(context: Context) {
 
     private val resolver = context.applicationContext.contentResolver
+    private val cacheDir = context.applicationContext.cacheDir
 
     /**
      * Outcome of one capture. Each file is saved on its own: a DNG failure never costs the JPEG.
@@ -118,6 +126,126 @@ class MediaSaver(context: Context) {
                 buffered.flush()
             }
         }
+    }
+
+    /**
+     * Saves a night shot: the merged YUV as a JPEG (with its EXIF), the merged RAW as a DNG. Each
+     * file on its own, like [save]; the reference frame is closed whatever happens.
+     */
+    suspend fun saveNight(shot: NightShot, rotation: Int, takenAt: Long, jpegQuality: Int): Saved = withContext(Dispatchers.IO) {
+        val name = baseName(Date(takenAt))
+        try {
+            var jpegUri: Uri? = null
+            var jpegError: Throwable? = null
+            shot.yuv?.let { merge ->
+                try {
+                    val bytes = nightJpeg(merge, shot, rotation, takenAt, jpegQuality)
+                    jpegUri = insert("$name.jpg", MIME_JPEG, takenAt) { out -> out.write(bytes) }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Night JPEG save failed", e)
+                    jpegError = e
+                }
+            }
+            var rawUri: Uri? = null
+            var rawError: Throwable? = null
+            val reference = shot.rawReference
+            if (shot.raw != null && reference != null) {
+                try {
+                    rawUri = saveNightDng(shot, shot.raw, reference, rotation, takenAt, "$name.dng")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Night DNG save failed", e)
+                    rawError = e
+                }
+            }
+            Saved(jpegUri, rawUri, jpegError, rawError)
+        } finally {
+            shot.close()
+        }
+    }
+
+    private fun nightJpeg(merge: YuvNightMerge, shot: NightShot, rotation: Int, takenAt: Long, quality: Int): ByteArray {
+        val out = ByteArrayOutputStream(merge.width * merge.height / 2)
+        YuvImage(merge.nv21(), ImageFormat.NV21, merge.width, merge.height, null)
+            .compressToJpeg(Rect(0, 0, merge.width, merge.height), quality.coerceIn(1, 100), out)
+        // EXIF through a scratch file: ExifInterface rewrites files, not byte arrays.
+        val file = File.createTempFile("night", ".jpg", cacheDir)
+        try {
+            file.writeBytes(out.toByteArray())
+            val exif = ExifInterface(file)
+            val date = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(takenAt))
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, Geometry.exifOrientation(rotation).toString())
+            exif.setAttribute(ExifInterface.TAG_DATETIME, date)
+            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, date)
+            exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER.replaceFirstChar { it.uppercase() })
+            exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, "ProCam (night, ${shot.plan.frames} frames)")
+            exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, shot.plan.iso.toString())
+            exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, (shot.plan.exposureNs / 1e9).toString())
+            shot.result.get(CaptureResult.LENS_APERTURE)?.let { exif.setAttribute(ExifInterface.TAG_F_NUMBER, it.toString()) }
+            shot.result.get(CaptureResult.LENS_FOCAL_LENGTH)?.let {
+                exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).toInt()}/1000")
+            }
+            exif.saveAttributes()
+            return file.readBytes()
+        } finally {
+            file.delete()
+        }
+    }
+
+    /**
+     * The merged RAW as a DNG: DngCreator writes the reference frame's file (every tag the phone
+     * knows: colour calibration, lens shading, distortion, noise profile), whose image is then
+     * replaced by the merged samples, with the levels and the noise profile adjusted
+     * ([DngUncompressed.mergedHeader]). ProCam's own writer when that isn't possible.
+     */
+    private fun saveNightDng(shot: NightShot, merge: BayerNightMerge, reference: Image, rotation: Int, takenAt: Long, displayName: String): Uri {
+        val frames = merge.effectiveFrames()
+        val writeSamples = { out: OutputStream -> writeMerged(merge, out) }
+        for (chars in listOfNotNull(shot.physicalCharacteristics, shot.characteristics).distinct()) {
+            try {
+                val dng = ByteArrayOutputStream(reference.width * reference.height * 2 + 512 * 1024)
+                DngCreator(chars, shot.result).use { creator ->
+                    creator.setOrientation(Geometry.exifOrientation(rotation))
+                    creator.writeImage(dng, reference)
+                }
+                val header = DngUncompressed.mergedHeader(dng.toByteArray(), merge.width, merge.height, merge.scale, frames) ?: continue
+                return insert(displayName, MIME_DNG, takenAt) { stream ->
+                    BufferedOutputStream(stream, 1 shl 20).let { buffered ->
+                        buffered.write(header)
+                        writeSamples(buffered)
+                        buffered.flush()
+                    }
+                }
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "DngCreator refused this camera for the night DNG", e)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "DngCreator failed for the night DNG", e)
+            }
+        }
+        val base = DngFromCamera.build(merge.width, merge.height, shot.physicalCharacteristics ?: shot.characteristics, shot.result, rotation, takenAt, writeSamples)
+        val data = DngFromCamera.merged(base, merge.scale, frames)
+        return insert(displayName, MIME_DNG, takenAt) { stream ->
+            BufferedOutputStream(stream, 1 shl 20).let { buffered ->
+                DngWriter.write(data, buffered)
+                buffered.flush()
+            }
+        }
+    }
+
+    /** The merged samples, 16-bit little-endian row by row; returns the largest. */
+    private fun writeMerged(merge: BayerNightMerge, out: OutputStream): Int {
+        val row = ByteArray(merge.width * 2)
+        var max = 0
+        for (y in 0 until merge.height) {
+            for (x in 0 until merge.width) {
+                val v = merge.value(x, y)
+                if (v > max) max = v
+                row[2 * x] = v.toByte()
+                row[2 * x + 1] = (v shr 8).toByte()
+            }
+            out.write(row)
+        }
+        return max
     }
 
     private fun insert(displayName: String, mime: String, takenAt: Long, write: (OutputStream) -> Unit): Uri {

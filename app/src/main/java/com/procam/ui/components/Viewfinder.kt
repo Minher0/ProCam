@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +87,21 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ModeNight
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import com.procam.ui.NightProgress
 
 private enum class Gesture { NONE, LONG, PINCH, SWIPE, EV }
 
@@ -457,6 +473,36 @@ fun Viewfinder(
                 .graphicsLayer { alpha = blink.value }
                 .background(ProColors.Black),
         )
+    }
+}
+
+/** "Hold still · 3/8" with the burst's progress, then "Merging 8 frames…". */
+@Composable
+fun NightPill(p: NightProgress) {
+    val motion = LocalMotion.current
+    val fraction by animateFloatAsState(
+        if (p.merging) 1f else p.taken.toFloat() / p.total.coerceAtLeast(1),
+        motion.defaultSpatial(),
+        label = "nightProgress",
+    )
+    val text = if (p.merging) pluralStringResource(R.plurals.night_merging, p.total, p.total)
+    else stringResource(R.string.night_hold, p.taken, p.total)
+    Column(
+        Modifier
+            .background(ProColors.Black.copy(alpha = 0.7f), ProShapes.Card)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.ModeNight, contentDescription = null, tint = ProColors.Safelight, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(text, style = ProType.Footnote, color = ProColors.Label)
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.width(140.dp).height(3.dp).clip(ProShapes.Pill).background(ProColors.Fill)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(ProShapes.Pill).background(ProColors.Safelight))
+        }
     }
 }
 

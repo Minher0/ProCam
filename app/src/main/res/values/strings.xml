@@ -206,4 +206,12 @@
     <string name="stab_locked_gyroflow">Off for Gyroflow (Settings › Video).</string>
     <string name="msg_gyroflow_missing">Video saved, but without the motion data for Gyroflow.</string>
     <string name="stab_ois_gyroflow">Its movements are recorded so that Gyroflow can undo them.</string>
+    <string name="cd_night">Night mode</string>
+    <string name="night_on">On</string>
+    <string name="night_off">Off</string>
+    <string name="night_hold">Hold still · %1$d/%2$d</string>
+    <plurals name="night_merging">
+        <item quantity="one">Merging %1$d frame…</item>
+        <item quantity="other">Merging %1$d frames…</item>
+    </plurals>
 </resources>

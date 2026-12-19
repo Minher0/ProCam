@@ -62,7 +62,7 @@ class DngUncompressedTest {
         val n = b.getShort(8).toInt()
         for (i in 0 until n) {
             val e = 10 + i * 12
-            if (b.getShort(e).toInt() == tag) {
+            if ((b.getShort(e).toInt() and 0xFFFF) == tag) {
                 return if (b.getShort(e + 2).toInt() == 3) b.getShort(e + 8).toInt() and 0xFFFF else b.getInt(e + 8)
             }
         }
@@ -95,5 +95,48 @@ class DngUncompressedTest {
         assertNull(DngUncompressed.header(tiff(nextIfd = 8), width, height))
         // Not a little-endian TIFF.
         assertNull(DngUncompressed.header(ByteArray(64), width, height))
+    }
+
+    /** An uncompressed DngCreator-like file with black and white levels and a noise profile. */
+    private fun levelsTiff(): ByteArray {
+        val black = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).apply { repeat(4) { putShort(64) } }.array()
+        val noise = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putDouble(4e-5).putDouble(2e-6).array()
+        val strip = ByteArray(width * height * 2) { 1 }
+        val entries = 11
+        val ifdEnd = 8 + 2 + entries * 12 + 4
+        val blackAt = ifdEnd
+        val noiseAt = blackAt + black.size
+        val stripAt = noiseAt + noise.size
+        val b = ByteBuffer.allocate(stripAt + strip.size).order(ByteOrder.LITTLE_ENDIAN)
+        b.put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(8)
+        b.putShort(entries.toShort())
+        fun short(tag: Int, v: Int) { b.putShort(tag.toShort()).putShort(3).putInt(1).putShort(v.toShort()).putShort(0) }
+        fun long(tag: Int, v: Int) { b.putShort(tag.toShort()).putShort(4).putInt(1).putInt(v) }
+        short(256, width); short(257, height); short(258, 16); short(259, 1); short(277, 1); short(278, height)
+        long(273, stripAt); long(279, strip.size)
+        b.putShort(50714.toShort()).putShort(3).putInt(4).putInt(blackAt)
+        short(50717, 1023)
+        b.putShort(51041.toShort()).putShort(12).putInt(2).putInt(noiseAt)
+        b.putInt(0)
+        b.position(blackAt); b.put(black); b.put(noise); b.put(strip)
+        return b.array()
+    }
+
+    @Test fun mergedHeaderScalesTheLevelsAndTheNoise() {
+        val file = levelsTiff()
+        // An uncompressed file is no use to header(), but is to a night merge.
+        assertNull(DngUncompressed.header(file, width, height))
+        val h = DngUncompressed.mergedHeader(file, width, height, scale = 16, frames = 4.0)
+        assertNotNull(h)
+        h!!
+        assertEquals(1023 * 16, value(h, 50717))
+        val b = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN)
+        val blackAt = value(h, 50714)
+        assertEquals(64 * 16, b.getShort(blackAt).toInt())
+        assertEquals(64 * 16, b.getShort(blackAt + 6).toInt())
+        val noiseAt = value(h, 51041)
+        assertEquals(1e-5, b.getDouble(noiseAt), 1e-12)
+        assertEquals(5e-7, b.getDouble(noiseAt + 8), 1e-14)
+        assertEquals(value(file, 273), h.size)
     }
 }

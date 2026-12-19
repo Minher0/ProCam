@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.FlashAuto
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.ModeNight
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Timer10
@@ -151,6 +152,9 @@ fun TopBar(
     onPhotoRatio: (AspectRatio) -> Unit = {},
     /** An update is waiting: a small amber dot on the settings button. */
     settingsBadge: Boolean = false,
+    /** Photo mode: night mode on or off (in the stabilisation's place); null elsewhere. */
+    night: Boolean? = null,
+    onNight: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(initialMenuOpen) }
     var stabOpen by remember { mutableStateOf(initialStabilizationOpen) }
@@ -165,7 +169,11 @@ fun TopBar(
                 FlashMode.ON -> Icons.Outlined.FlashOn to R.string.flash_on
                 FlashMode.TORCH -> Icons.Outlined.FlashlightOn to R.string.flash_torch
             }
-            BarIcon(icon, stringResource(R.string.cd_flash), stringResource(state), active = flash != FlashMode.OFF, rotation = iconRotation, onClick = onFlash)
+            // Night bursts never fire the flash.
+            BarIcon(
+                icon, stringResource(R.string.cd_flash), stringResource(state), active = flash != FlashMode.OFF && night != true,
+                rotation = iconRotation, enabled = night != true, onClick = onFlash,
+            )
         } else {
             Spacer(Modifier.size(48.dp))
         }
@@ -208,6 +216,12 @@ fun TopBar(
                     StabilizationMenuContent(stabilization, onStabilization)
                 }
             }
+        } else if (night != null) {
+            BarIcon(
+                Icons.Outlined.ModeNight, stringResource(R.string.cd_night),
+                stringResource(if (night) R.string.night_on else R.string.night_off),
+                active = night, rotation = iconRotation, enabled = !locked, onClick = onNight,
+            )
         } else {
             Spacer(Modifier.size(48.dp))
         }

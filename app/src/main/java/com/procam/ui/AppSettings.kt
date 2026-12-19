@@ -38,6 +38,8 @@ data class AppSettings(
      * gyroscope and accelerometer samples embedded in the MP4 for Gyroflow to stabilise it.
      */
     val gyroflow: Boolean = false,
+    /** Night mode in Photo: a burst of longer exposures, aligned and merged (RAW and JPEG). */
+    val night: Boolean = false,
 ) {
     /**
      * Optical stabilisation as the camera gets it. Filming for Gyroflow it stays on only when the
@@ -80,6 +82,7 @@ class SettingsStore(context: Context) {
         ois = prefs.getBoolean("ois", true),
         eis = prefs.getBoolean("eis", true),
         gyroflow = prefs.getBoolean("gyroflow", false),
+        night = prefs.getBoolean("night", false),
     )
 
     fun save(s: AppSettings) {
@@ -104,6 +107,7 @@ class SettingsStore(context: Context) {
             putBoolean("ois", s.ois)
             putBoolean("eis", s.eis)
             putBoolean("gyroflow", s.gyroflow)
+            putBoolean("night", s.night)
         }
     }
 

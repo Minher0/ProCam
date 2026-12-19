@@ -72,6 +72,24 @@ class StillFrames(
     }
 }
 
+/**
+ * A night burst merged: the RAW merge (with the reference frame, still open, for the DNG's
+ * metadata), the YUV merge for the JPEG, and the reference frame's result.
+ */
+class NightShot(
+    val raw: BayerNightMerge?,
+    val rawReference: Image?,
+    val yuv: YuvNightMerge?,
+    val result: TotalCaptureResult,
+    val characteristics: CameraCharacteristics,
+    val physicalCharacteristics: CameraCharacteristics?,
+    val plan: NightPlan,
+) {
+    fun close() {
+        runCatching { rawReference?.close() }
+    }
+}
+
 data class StillSpec(
     val format: CaptureFormat,
     val jpegOrientation: Int,
@@ -97,6 +115,12 @@ class CameraEngine(context: Context) {
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var jpegReader: ImageReader? = null
+    /** Night mode: full-size YUV frames to merge for the JPEG (in place of the camera's JPEG). */
+    private var yuvReader: ImageReader? = null
+    /** The stills session is the night one (YUV + RAW bursts). */
+    private var night = false
+    /** Where night frames go while a burst runs. */
+    @Volatile private var nightSink: kotlinx.coroutines.channels.SendChannel<Image>? = null
     private var rawReader: ImageReader? = null
     private var previewSurface: Surface? = null
     /** Video modes: the recorder's persistent input surface, part of the session from the start. */
@@ -172,6 +196,7 @@ class CameraEngine(context: Context) {
         video: VideoSpec?,
         previewSize: Size,
         stillSize: Size,
+        night: Boolean = false,
     ) =
         withContext(dispatcher) {
             closeInternal()
@@ -182,6 +207,7 @@ class CameraEngine(context: Context) {
             lastAutoCcm = null
             paramsFlow.value = params
             videoSpec = video
+            this@CameraEngine.night = night && video == null
             jpegSize = stillSize
             texture.setDefaultBufferSize(previewSize.width, previewSize.height)
             previewSurface = Surface(texture)
@@ -197,8 +223,9 @@ class CameraEngine(context: Context) {
             }
         }
 
-    suspend fun reconfigure(format: CaptureFormat) = withContext(dispatcher) {
+    suspend fun reconfigure(format: CaptureFormat, night: Boolean = this.night) = withContext(dispatcher) {
         if (device == null || videoSpec != null) return@withContext
+        this@CameraEngine.night = night
         try {
             createSession(format)
         } catch (e: CancellationException) {
@@ -235,6 +262,8 @@ class CameraEngine(context: Context) {
         device = null
         runCatching { jpegReader?.close() }
         jpegReader = null
+        runCatching { yuvReader?.close() }
+        yuvReader = null
         runCatching { rawReader?.close() }
         rawReader = null
         runCatching { previewSurface?.release() }
@@ -291,18 +320,26 @@ class CameraEngine(context: Context) {
         var wantRaw = format.raw && camInfo.supportsRaw
         if (format.raw && !camInfo.supportsRaw) _errors.tryEmit(EngineError.RAW_UNAVAILABLE)
 
+        val oldYuv = yuvReader
         suspend fun attempt(raw: Boolean): CameraCaptureSession {
-            jpegReader = if (format.jpeg || !raw) {
+            val wantPicture = format.jpeg || !raw
+            jpegReader = if (wantPicture && !night) {
                 val size = jpegSize ?: camInfo.jpegSize
                 ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 3)
                     .also { it.setOnImageAvailableListener(::onImageAvailable, handler) }
             } else null
-            rawReader = if (raw) {
-                val size = camInfo.rawSize!!
-                ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 3)
+            // Night: the JPEG comes from merged YUV frames, at the photo's size when the camera gives it.
+            yuvReader = if (wantPicture && night) {
+                val size = nightYuvSize(camInfo, jpegSize ?: camInfo.jpegSize)
+                ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, NIGHT_BUFFERS)
                     .also { it.setOnImageAvailableListener(::onImageAvailable, handler) }
             } else null
-            val outputs = listOfNotNull(preview, jpegReader?.surface, rawReader?.surface).map { OutputConfiguration(it) }
+            rawReader = if (raw) {
+                val size = camInfo.rawSize!!
+                ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, if (night) NIGHT_BUFFERS else 3)
+                    .also { it.setOnImageAvailableListener(::onImageAvailable, handler) }
+            } else null
+            val outputs = listOfNotNull(preview, jpegReader?.surface, yuvReader?.surface, rawReader?.surface).map { OutputConfiguration(it) }
             return suspendCancellableCoroutine { cont ->
                 dev.createCaptureSession(
                     SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
@@ -325,15 +362,18 @@ class CameraEngine(context: Context) {
             if (!wantRaw) throw e
             // Some devices refuse preview + JPEG + RAW together: keep shooting JPEG.
             runCatching { jpegReader?.close() }
+            runCatching { yuvReader?.close() }
             runCatching { rawReader?.close() }
             wantRaw = false
             _errors.tryEmit(EngineError.RAW_UNAVAILABLE)
             attempt(false)
         }
         runCatching { oldJpeg?.close() }
+        runCatching { oldYuv?.close() }
         runCatching { oldRaw?.close() }
+        val picture = jpegReader != null || yuvReader != null
         sessionFormat = when {
-            wantRaw && jpegReader != null -> CaptureFormat.RAW_JPEG
+            wantRaw && picture -> CaptureFormat.RAW_JPEG
             wantRaw -> CaptureFormat.RAW
             else -> CaptureFormat.JPEG
         }
@@ -817,6 +857,12 @@ class CameraEngine(context: Context) {
 
     private fun onImageAvailable(reader: ImageReader) {
         val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
+        if (reader === yuvReader || (night && reader === rawReader)) {
+            // Night frames go to the burst being merged; outside one, they're dropped.
+            val sink = nightSink
+            if (sink == null || sink.trySend(image).isFailure) image.close()
+            return
+        }
         val target = pending?.let { if (reader === rawReader) it.raw else if (reader === jpegReader) it.jpeg else null }
         if (target == null || !target.complete(image)) image.close()
     }
@@ -877,6 +923,129 @@ class CameraEngine(context: Context) {
         }
     }
 
+    /**
+     * Night: a burst of [NightPlan] exposures (focus and white balance held), each frame aligned
+     * and merged as it arrives, RAW and YUV separately. [onProgress] gets the frames taken so
+     * far, then [NightPlan.frames] once the burst is over and the merge finishes.
+     */
+    suspend fun captureNight(onProgress: (taken: Int, total: Int) -> Unit): NightShot = withContext(dispatcher) {
+        if (!night || videoSpec != null) throw IllegalStateException("Not in night mode")
+        val s = session ?: throw IllegalStateException("Camera not ready")
+        val dev = device ?: throw IllegalStateException("Camera not ready")
+        val preview = previewSurface ?: throw IllegalStateException("Camera not ready")
+        val camInfo = info!!
+        val chars = characteristics!!
+        val raw = rawReader
+        val yuv = yuvReader
+        if (raw == null && yuv == null) throw IllegalStateException("Camera not ready")
+
+        val last = lastResult
+        val plan = NightPlan.from(
+            iso = last?.get(CaptureResult.SENSOR_SENSITIVITY) ?: 800,
+            exposureNs = last?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 33_000_000L,
+            isoRange = camInfo.isoRange.lower..camInfo.isoRange.upper,
+            exposureRange = camInfo.exposureRange.lower..camInfo.exposureRange.upper,
+            ois = camInfo.hasOis && paramsFlow.value.ois,
+        )
+        val focus = last?.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        val p = paramsFlow.value.copy(
+            iso = plan.iso,
+            exposureNs = plan.exposureNs,
+            flash = FlashMode.OFF,
+            focusDiopters = focus.takeIf { camInfo.manualFocus },
+        )
+        val requests = List(plan.frames) {
+            dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(preview)
+                raw?.let { r -> addTarget(r.surface) }
+                yuv?.let { r -> addTarget(r.surface) }
+                apply(this, p, still = true, raw = raw != null)
+                // The same colour in every frame, or the merge would blend two white balances.
+                set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            }.build()
+        }
+
+        val frames = kotlinx.coroutines.channels.Channel<Image>(capacity = NIGHT_BUFFERS * 2)
+        nightSink = frames
+        val first = CompletableDeferred<TotalCaptureResult>()
+        var taken = 0
+        try {
+            s.stopRepeating()
+            s.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                    first.complete(result)
+                    taken++
+                    onProgress(taken, plan.frames)
+                }
+
+                override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                    first.completeExceptionally(IllegalStateException("Capture failed: ${failure.reason}"))
+                }
+            }, handler)
+
+            val white = chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023
+            val timeout = plan.frames * (plan.exposureNs / 1_000_000L + 1500L) + 15_000L
+            val shot = withTimeout(timeout) {
+                withContext(Dispatchers.Default) {
+                    val rawMerge = raw?.let { BayerNightMerge(it.width, it.height, white) }
+                    val yuvMerge = yuv?.let { YuvNightMerge(it.width, it.height) }
+                    var reference: Image? = null
+                    try {
+                        val samples = raw?.let { ShortArray(it.width * it.height) }
+                        val luma = yuv?.let { ByteArray(it.width * it.height) }
+                        val cb = yuv?.let { ByteArray(it.width * it.height / 4) }
+                        val cr = yuv?.let { ByteArray(it.width * it.height / 4) }
+                        var rawCount = 0
+                        var yuvCount = 0
+                        while ((rawMerge != null && rawCount < plan.frames) || (yuvMerge != null && yuvCount < plan.frames)) {
+                            val image = frames.receive()
+                            if (image.format == ImageFormat.RAW_SENSOR && rawMerge != null && samples != null) {
+                                NightFrames.copyRaw(image, samples)
+                                if (rawCount == 0) reference = image else image.close()
+                                rawMerge.add(samples)
+                                rawCount++
+                            } else if (image.format == ImageFormat.YUV_420_888 && yuvMerge != null && luma != null) {
+                                NightFrames.copyYuv(image, luma, cb!!, cr!!)
+                                image.close()
+                                yuvMerge.add(luma, cb, cr)
+                                yuvCount++
+                            } else {
+                                image.close()
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        runCatching { reference?.close() }
+                        throw e
+                    }
+                    Triple(rawMerge, yuvMerge, reference)
+                }
+            }
+            val result = first.await()
+            val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+                ?.takeIf { it != camInfo.id }
+                ?.let { id -> runCatching { manager.getCameraCharacteristics(id) }.getOrNull() }
+            NightShot(shot.first, shot.third, shot.second, result, chars, physical, plan)
+        } finally {
+            nightSink = null
+            frames.close()
+            while (true) {
+                val leftover = frames.tryReceive().getOrNull() ?: break
+                leftover.close()
+            }
+            startRepeating()
+        }
+    }
+
+    private fun nightYuvSize(camInfo: CameraInfo, wanted: Size): Size {
+        val sizes = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888).orEmpty()
+        if (sizes.any { it == wanted }) return wanted
+        val aspect = wanted.width.toFloat() / wanted.height
+        return sizes.filter { kotlin.math.abs(it.width.toFloat() / it.height - aspect) < 0.02f }
+            .maxByOrNull { it.width.toLong() * it.height }
+            ?: sizes.maxByOrNull { it.width.toLong() * it.height } ?: camInfo.jpegSize
+    }
+
     private suspend fun precapture(s: CameraCaptureSession, dev: CameraDevice, preview: Surface, p: RequestParams) {
         val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         b.addTarget(preview)
@@ -900,6 +1069,8 @@ class CameraEngine(context: Context) {
     // endregion
 
     companion object {
+        /** Image buffers per night stream: frames wait in them while earlier ones are merged. */
+        private const val NIGHT_BUFFERS = 4
         /** Marks the requests whose frames are recorded. */
         private const val RECORDING_TAG = "procam.recording"
         /**

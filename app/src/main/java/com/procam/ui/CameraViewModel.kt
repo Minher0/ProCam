@@ -98,6 +98,9 @@ data class Thumbnail(
     val id: Long = SystemClock.uptimeMillis(),
 )
 
+/** A night burst: [taken] of [total] frames; [merging] once they're all in. */
+data class NightProgress(val taken: Int, val total: Int, val merging: Boolean = false)
+
 data class CameraUiState(
     val permissionGranted: Boolean = false,
     val front: Boolean = false,
@@ -133,7 +136,12 @@ data class CameraUiState(
     /** Slow-motion capture rates (120, 240) and codecs per size; empty in Pro video. */
     val slowMotionSupport: Map<VideoSize, Map<Int, Set<VideoCodec>>> = emptyMap(),
     val recording: RecordingClock? = null,
+    /** A night shot under way: frames taken so far out of the burst, then the merge. */
+    val night: NightProgress? = null,
 ) {
+    /** Night mode applies: Photo mode with the moon on. */
+    val nightActive: Boolean get() = mode == CaptureMode.PHOTO && settings.night
+
     val mode: CaptureMode get() = settings.mode
     val format: CaptureFormat get() = settings.format
 
@@ -180,6 +188,7 @@ data class CameraUiState(
 interface CameraActions {
     fun cycleFlash()
     fun cycleTimer()
+    fun toggleNight()
     fun setFormat(format: CaptureFormat)
     fun setMode(mode: CaptureMode)
     fun setActiveControl(control: ProControl?)
@@ -399,6 +408,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                     video = now.activeVideo,
                     previewSize = now.previewSize ?: info.previewSize,
                     stillSize = now.photoSize ?: info.jpegSize,
+                    night = now.nightActive,
                 )
             }
         }
@@ -525,6 +535,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         }
     }
 
+    override fun toggleNight() {
+        if (_state.value.mode != CaptureMode.PHOTO) return
+        updateSettings { it.copy(night = !it.night) }
+    }
+
     override fun cycleFlash() = mutate {
         val next = if (it.mode.video) {
             if (it.flash == FlashMode.TORCH) FlashMode.OFF else FlashMode.TORCH
@@ -550,7 +565,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             requestOpen()
         } else if (now.effectiveFormat != before) {
             mutate(push = false) { it.copy(switching = true) }
-            viewModelScope.launch { openMutex.withLock { engine.reconfigure(now.effectiveFormat) } }
+            viewModelScope.launch { openMutex.withLock { engine.reconfigure(now.effectiveFormat, now.nightActive) } }
         }
     }
 
@@ -570,6 +585,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         if (reopen) {
             mutate(push = false) { withVideo(it.copy(switching = true)) }
             requestOpen()
+        } else if (!next.mode.video && before.nightActive != _state.value.nightActive) {
+            // Night swaps the camera's JPEG for full-size YUV frames to merge: another session.
+            mutate(push = false) { it.copy(switching = true) }
+            val now = _state.value
+            viewModelScope.launch { openMutex.withLock { engine.reconfigure(now.effectiveFormat, now.nightActive) } }
         }
     }
 
@@ -719,7 +739,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             return
         }
         if (s.capturing || s.switching) return
-        val action = if (s.mode.video) ::startRecording else ::capture
+        val action = when {
+            s.mode.video -> ::startRecording
+            s.nightActive -> ::captureNight
+            else -> ::capture
+        }
         if (s.timer == TimerDelay.OFF) {
             action()
             return
@@ -734,6 +758,49 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 _state.value = _state.value.copy(countdown = null)
             }
             action()
+        }
+    }
+
+    /** Night: the burst, its merge, then the files; the progress shows on the viewfinder. */
+    private fun captureNight() {
+        val s = _state.value
+        val info = s.info ?: return
+        val orientation = _orientation.value
+        val rotation = Geometry.jpegOrientation(info.sensorOrientation, orientation, info.isFront)
+        val takenAt = System.currentTimeMillis()
+        val thumb = runCatching { frameSource?.invoke() }.getOrNull()
+        _state.value = s.copy(capturing = true, night = NightProgress(0, 1))
+        _shutterEvents.tryEmit(SystemClock.uptimeMillis())
+        viewModelScope.launch {
+            val shot = try {
+                engine.captureNight { taken, total ->
+                    _state.value = _state.value.copy(night = NightProgress(taken, total, merging = taken >= total))
+                }
+            } catch (e: CancellationException) {
+                _state.value = _state.value.copy(capturing = false, night = null)
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Night capture failed", e)
+                showMessage(R.string.msg_capture_failed, MediaSaver.reason(e))
+                null
+            }
+            if (shot == null) {
+                _state.value = _state.value.copy(capturing = false, night = null)
+                return@launch
+            }
+            _state.value = _state.value.copy(night = _state.value.night?.copy(merging = true))
+            val saved = try {
+                saver.saveNight(shot, rotation, takenAt, s.settings.jpegQuality)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MediaSaver.Saved(null, null, jpegError = e)
+            } finally {
+                _state.value = _state.value.copy(capturing = false, night = null)
+            }
+            if (thumb != null && saved.any != null) _state.value = _state.value.copy(thumbnail = Thumbnail(thumb, orientation, takenAt))
+            saved.any?.let { _state.value = _state.value.copy(lastUri = it) }
+            reportSave(saved)
         }
     }
 

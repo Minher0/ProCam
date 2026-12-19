@@ -62,6 +62,8 @@ import com.procam.ui.components.SettingsSheet
 import com.procam.ui.components.StabilizationState
 import com.procam.ui.components.PhotoFrameState
 import com.procam.ui.components.CameraReportDialog
+import androidx.compose.animation.scaleIn
+import com.procam.ui.components.NightPill
 import androidx.compose.animation.core.animateFloatAsState
 import com.procam.ui.components.wheelMajors
 import com.procam.ui.components.rememberZoomWheelDriver
@@ -266,6 +268,8 @@ fun CameraScreenContent(
                         rawSize = state.info?.rawSize?.takeIf { state.info.supportsRaw },
                     ),
                     onPhotoRatio = { r -> actions.updateSettings { it.copy(photoRatio = r) } },
+                    night = if (state.mode == CaptureMode.PHOTO) state.settings.night else null,
+                    onNight = actions::toggleNight,
                     onStabilization = { st ->
                         // Filming for Gyroflow the EIS switch shows "off" without being the user's choice: keep theirs.
                         actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = if (st.gyroflow) it.eis else st.eis ?: it.eis) }
@@ -282,6 +286,18 @@ fun CameraScreenContent(
                 val ratio = state.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     viewfinder(Modifier.aspectRatio(ratio))
+                    // Night burst: hold still while the frames come in, then the merge.
+                    var lastNight by remember { mutableStateOf(NightProgress(0, 1)) }
+                    state.night?.let { lastNight = it }
+                    // The plain overload: this Box sits in a Column, whose scoped one would win.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = state.night != null,
+                        enter = motion.fadeInEffect() + scaleIn(motion.fastSpatial(), initialScale = 0.95f),
+                        exit = motion.fadeOutEffect(),
+                        modifier = Modifier.align(Alignment.Center),
+                    ) {
+                        NightPill(state.night ?: lastNight)
+                    }
                     // Floating over the bottom of the image: the lens buttons on their own small
                     // capsule, or the dial while a Pro value is being set (scrim only behind it).
                     Column(

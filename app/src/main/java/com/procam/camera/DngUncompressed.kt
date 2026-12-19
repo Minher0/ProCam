@@ -18,7 +18,20 @@ object DngUncompressed {
      * already uncompressed) or when the file is laid out in a way this does not handle safely:
      * the caller then keeps the original, which holds the same data.
      */
-    fun header(dng: ByteArray, width: Int, height: Int): ByteArray? {
+    fun header(dng: ByteArray, width: Int, height: Int): ByteArray? = rewrite(dng, width, height, null)
+
+    /**
+     * The start of a DNG for merged night samples, from DngCreator's file of the reference frame
+     * (compressed or not): the samples are [scale] times the sensor's, so the black and white
+     * levels are too, and averaging [frames] frames divides the noise variance by that much.
+     * Null when the file can't be rewritten safely.
+     */
+    fun mergedHeader(dng: ByteArray, width: Int, height: Int, scale: Int, frames: Double): ByteArray? =
+        rewrite(dng, width, height, Levels(scale, frames))
+
+    private class Levels(val scale: Int, val frames: Double)
+
+    private fun rewrite(dng: ByteArray, width: Int, height: Int, levels: Levels?): ByteArray? {
         if (dng.size < 8 || dng[0] != 'I'.code.toByte() || dng[1] != 'I'.code.toByte()) return null
         val b = ByteBuffer.wrap(dng).order(ByteOrder.LITTLE_ENDIAN)
         if (b.getShort(2).toInt() != 42) return null
@@ -49,7 +62,7 @@ object DngUncompressed {
         if ((single(TAG_SAMPLES) ?: 1L) != 1L) return null
         if (TAG_TILE_OFFSETS in entries || TAG_SUB_IFDS in entries) return null
         val compression = single(TAG_COMPRESSION) ?: return null
-        if (compression == 1L) return null
+        if (compression == 1L && levels == null) return null
         val compressionEntry = entries.getValue(TAG_COMPRESSION)
         if ((b.getShort(compressionEntry + 2).toInt() and 0xFFFF) != SHORT) return null
         val stripStart = single(TAG_STRIP_OFFSETS) ?: return null
@@ -69,7 +82,42 @@ object DngUncompressed {
         h.putShort(compressionEntry + 8, 1)
         putLong(h, entries.getValue(TAG_STRIP_BYTES), width.toLong() * height * 2)
         entries[TAG_ROWS_PER_STRIP]?.let { putLong(h, it, height.toLong()) }
+        if (levels != null && !scaleLevels(h, entries, levels)) return null
         return header
+    }
+
+    /** Multiplies BlackLevel and WhiteLevel by the scale and divides NoiseProfile by the frames. */
+    private fun scaleLevels(h: ByteBuffer, entries: Map<Int, Int>, levels: Levels): Boolean {
+        for (tag in intArrayOf(TAG_BLACK_LEVEL, TAG_WHITE_LEVEL)) {
+            val e = entries[tag] ?: continue
+            val type = h.getShort(e + 2).toInt() and 0xFFFF
+            val count = h.getInt(e + 4)
+            val size = typeSize(type) ?: return false
+            val at = if (count * size <= 4) e + 8 else h.getInt(e + 8)
+            for (i in 0 until count) {
+                when (type) {
+                    SHORT -> {
+                        val v = (h.getShort(at + 2 * i).toInt() and 0xFFFF).toLong() * levels.scale
+                        if (v > 65535) return false
+                        h.putShort(at + 2 * i, v.toInt().toShort())
+                    }
+                    LONG -> h.putInt(at + 4 * i, ((h.getInt(at + 4 * i).toLong() and 0xFFFFFFFFL) * levels.scale).toInt())
+                    RATIONAL -> {
+                        val num = (h.getInt(at + 8 * i).toLong() and 0xFFFFFFFFL) * levels.scale
+                        if (num > 0xFFFFFFFFL) return false
+                        h.putInt(at + 8 * i, num.toInt())
+                    }
+                    else -> return false
+                }
+            }
+        }
+        entries[TAG_NOISE_PROFILE]?.let { e ->
+            if ((h.getShort(e + 2).toInt() and 0xFFFF) != DOUBLE) return false
+            val count = h.getInt(e + 4)
+            val at = h.getInt(e + 8)
+            for (i in 0 until count) h.putDouble(at + 8 * i, h.getDouble(at + 8 * i) / levels.frames.coerceAtLeast(1.0))
+        }
+        return true
     }
 
     /** True when every out-of-line value of these IFD entries ends before [limit]. */
@@ -111,6 +159,11 @@ object DngUncompressed {
 
     private const val SHORT = 3
     private const val LONG = 4
+    private const val RATIONAL = 5
+    private const val DOUBLE = 12
+    private const val TAG_BLACK_LEVEL = 50714
+    private const val TAG_WHITE_LEVEL = 50717
+    private const val TAG_NOISE_PROFILE = 51041
     private const val TAG_WIDTH = 256
     private const val TAG_HEIGHT = 257
     private const val TAG_BITS = 258

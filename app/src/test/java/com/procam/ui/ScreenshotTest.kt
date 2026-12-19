@@ -168,6 +168,7 @@ class ScreenshotTest {
         override fun updateSettings(transform: (AppSettings) -> AppSettings) = Unit
         override fun notify(text: Int) = Unit
         override fun setMagnification(magnification: Float) = Unit
+        override fun toggleNight() = Unit
         override fun cameraReport() = ""
     }
 
@@ -252,6 +253,18 @@ class ScreenshotTest {
             zoomWheel = true,
         )
         compose.onRoot().captureRoboImage("screenshots/24_zoom_wheel.png")
+    }
+
+    /** Night mode on, in the middle of a burst: the moon lit, the flash off, "Hold still · 5/8". */
+    @Test fun nightBurst() {
+        render(
+            baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(
+                settings = AppSettings(mode = CaptureMode.PHOTO, format = CaptureFormat.RAW_JPEG, night = true),
+                night = NightProgress(5, 8),
+                capturing = true,
+            ),
+        )
+        compose.onRoot().captureRoboImage("screenshots/25_night_burst.png")
     }
 
     @Test fun proModeIsoDial() {

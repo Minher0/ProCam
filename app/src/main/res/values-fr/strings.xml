@@ -199,4 +199,13 @@
     <string name="stab_locked_gyroflow">Coupée pour Gyroflow (Réglages › Vidéo).</string>
     <string name="msg_gyroflow_missing">Vidéo enregistrée, mais sans les données de mouvement pour Gyroflow.</string>
     <string name="stab_ois_gyroflow">Ses mouvements sont enregistrés pour que Gyroflow les annule.</string>
+    <string name="cd_night">Mode nuit</string>
+    <string name="night_on">Activé</string>
+    <string name="night_off">Désactivé</string>
+    <string name="night_hold">Ne bougez pas · %1$d/%2$d</string>
+    <plurals name="night_merging">
+        <item quantity="one">Fusion de %1$d image…</item>
+        <item quantity="many">Fusion de %1$d images…</item>
+        <item quantity="other">Fusion de %1$d images…</item>
+    </plurals>
 </resources>

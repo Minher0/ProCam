@@ -129,6 +129,27 @@ object DngFromCamera {
         )
     }
 
+    /**
+     * [d] for merged night samples: [scale] times the sensor's values (black and white levels
+     * too), with the noise variance divided by the [frames] merged.
+     */
+    fun merged(d: DngData, scale: Int, frames: Double): DngData = DngData(
+        width = d.width, height = d.height, cfa = d.cfa,
+        blackLevel = DoubleArray(4) { d.blackLevel[it] * scale },
+        whiteLevel = d.whiteLevel * scale,
+        colorMatrix1 = d.colorMatrix1, illuminant1 = d.illuminant1,
+        colorMatrix2 = d.colorMatrix2, illuminant2 = d.illuminant2,
+        calibration1 = d.calibration1, calibration2 = d.calibration2,
+        asShotNeutral = d.asShotNeutral,
+        orientation = d.orientation,
+        make = d.make, model = d.model, software = d.software, dateTime = d.dateTime,
+        iso = d.iso, exposureSeconds = d.exposureSeconds, fNumber = d.fNumber, focalLength = d.focalLength,
+        shading = d.shading,
+        noiseProfile = d.noiseProfile?.let { n -> DoubleArray(n.size) { n[it] / frames.coerceAtLeast(1.0) } },
+        description = "Night: %.1f frames merged".format(Locale.US, frames),
+        writePixels = d.writePixels,
+    )
+
     /** Camera2's noise model per CFA position as (S, O) pairs, or null when absent or implausible. */
     fun noiseModel(result: CaptureResult): Array<DoubleArray>? {
         val p = result.get(CaptureResult.SENSOR_NOISE_PROFILE) ?: return null
