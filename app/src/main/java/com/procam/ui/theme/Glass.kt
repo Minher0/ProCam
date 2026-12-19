@@ -1,12 +1,26 @@
 package com.procam.ui.theme
 
 import android.provider.Settings
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
@@ -80,7 +94,8 @@ object GlassTokens {
     val RegularFill = Color(0xEB1C1C1E)
     /** High contrast / reduced transparency: no see-through at all. */
     val OpaqueFill = Color(0xFF1C1C1E)
-    val PressedLight = Color(0x24FFFFFF)
+    /** The light a press spreads from the touch point (white, 22 % at its heart). */
+    val PressGlow = Color(0x38FFFFFF)
 
     /** The body's light: a little brighter at the top, as a lens is. */
     val BodyLight = Brush.verticalGradient(0f to Color(0x14FFFFFF), 1f to Color(0x05FFFFFF))
@@ -129,20 +144,114 @@ fun GlassSurface(
 }
 
 /**
- * Press state for a glass control: it sinks a little (0.94, fastSpatial) and lights up
- * (defaultEffects). Apple: without a press state a control "can feel unresponsive".
+ * Press state for a glass control, as Apple's interactive glass behaves: under the finger the
+ * glass swells a little ([swell], fastSpatial: it springs, it is physical) and lights up from the
+ * point touched (fastEffects in, slowEffects out: light never bounces), then settles back on
+ * release (defaultSpatial). Apple: without a press state a control "can feel unresponsive".
+ *
+ * A quick tap lifts the finger before a spring has travelled far, which reads as nothing: the
+ * press is held for at least [MIN_PRESS_MS] so every tap shows its full gesture. [haptic], when
+ * given, ticks on touch-down (for controls whose click has no haptic of its own).
+ *
+ * Put it before the control's clip or glass in the modifier chain, so the whole glass swells.
  */
 @Composable
-fun Modifier.glassPress(interaction: MutableInteractionSource, enabled: Boolean = true): Modifier {
+fun Modifier.glassPress(
+    interaction: MutableInteractionSource,
+    shape: Shape,
+    enabled: Boolean = true,
+    swell: Float = PRESS_SWELL,
+    haptic: Haptic? = Haptic.PRESS,
+): Modifier {
     val motion = LocalMotion.current
-    val pressed by interaction.collectIsPressedAsState()
-    val down = pressed && enabled
-    val scale by animateFloatAsState(if (down) 0.94f else 1f, motion.fastSpatial(), label = "glassPressScale")
-    val light by animateColorAsState(if (down) GlassTokens.PressedLight else Color.Transparent, motion.defaultEffects(), label = "glassPressLight")
+    val haptics = LocalHaptics.current
+    val press = remember { Animatable(0f) }
+    val glow = remember { Animatable(0f) }
+    var origin by remember { mutableStateOf(Offset.Unspecified) }
+    val on by rememberUpdatedState(enabled)
+    LaunchedEffect(interaction) {
+        coroutineScope {
+            var downAt = 0L
+            var lift: Job? = null
+            interaction.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> if (on) {
+                        lift?.cancel()
+                        downAt = SystemClock.uptimeMillis()
+                        origin = i.pressPosition
+                        haptic?.let(haptics::perform)
+                        launch { press.animateTo(1f, motion.fastSpatial()) }
+                        launch { glow.animateTo(1f, motion.fastEffects()) }
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        lift = launch {
+                            val held = SystemClock.uptimeMillis() - downAt
+                            if (motion.enabled && held < MIN_PRESS_MS) delay(MIN_PRESS_MS - held)
+                            launch { press.animateTo(0f, motion.defaultSpatial()) }
+                            glow.animateTo(0f, motion.slowEffects())
+                        }
+                    }
+                }
+            }
+        }
+    }
     return this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = 1f + (swell - 1f) * press.value
+            scaleX = s
+            scaleY = s
         }
-        .background(light)
+        .drawWithContent {
+            drawContent()
+            val g = glow.value
+            if (g <= 0f) return@drawWithContent
+            val center = if (origin.isSpecified) origin else Offset(size.width / 2f, size.height / 2f)
+            val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
+            clipPath(path) {
+                drawRect(
+                    Brush.radialGradient(
+                        0f to GlassTokens.PressGlow.copy(alpha = GlassTokens.PressGlow.alpha * g),
+                        1f to Color.Transparent,
+                        center = center,
+                        radius = size.maxDimension * 0.9f,
+                    ),
+                )
+            }
+        }
+}
+
+/** Interactive glass grows under the finger (Apple's controls swell; they don't sink). */
+const val PRESS_SWELL = 1.08f
+/** A tap shows its whole press: the swell and the light hold at least this long. */
+const val MIN_PRESS_MS = 110L
+
+/**
+ * Pressed, as the eye should see it: true while the finger is down, and for at least
+ * [MIN_PRESS_MS] after a quick tap, so a squish or a state layer always shows in full.
+ */
+@Composable
+fun rememberHeldPress(interaction: MutableInteractionSource): Boolean {
+    val motion = LocalMotion.current
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(interaction) {
+        coroutineScope {
+            var downAt = 0L
+            var lift: Job? = null
+            interaction.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> {
+                        lift?.cancel()
+                        downAt = SystemClock.uptimeMillis()
+                        shown = true
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> lift = launch {
+                        val held = SystemClock.uptimeMillis() - downAt
+                        if (motion.enabled && held < MIN_PRESS_MS) delay(MIN_PRESS_MS - held)
+                        shown = false
+                    }
+                }
+            }
+        }
+    }
+    return shown
 }

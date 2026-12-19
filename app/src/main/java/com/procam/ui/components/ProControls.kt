@@ -55,6 +55,7 @@ import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.GlassVariant
 import com.procam.ui.theme.LocalGlass
 import com.procam.ui.theme.glass
+import com.procam.ui.theme.rememberHeldPress
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -268,8 +269,8 @@ private fun ProChip(model: ProModel, selected: Boolean, onClick: () -> Unit, mod
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, motion.fastSpatial(), label = "chipScale")
+    val pressed = rememberHeldPress(interaction)
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, motion.fastSpatial(), label = "chipScale")
     val fill by animateColorAsState(if (selected) ProColors.FillPressed else Color.Transparent, motion.defaultEffects(), label = "chipFill")
     val valueColor by animateColorAsState(if (model.manual) ProColors.Safelight else ProColors.Label, motion.defaultEffects(), label = "chipValue")
     val radius by animateFloatAsState(if (selected) 16f else 12f, motion.fastSpatial(), label = "chipRadius")

@@ -282,6 +282,10 @@ fun ZoomWheel(
         label = "wheelReveal",
     )
     val shown by animateFloatAsState(if (driver.visible) 1f else 0f, motion.defaultEffects(), label = "wheelAlpha")
+    // Held: the dial is in the hand. The index thickens and glows, the scale brightens, the value
+    // swells a little (fastSpatial), and all of it settles back when the finger lets go.
+    val grab by animateFloatAsState(if (driver.dragging) 1f else 0f, motion.fastSpatial(), label = "wheelGrab")
+    val haptics = LocalHaptics.current
     // Each detent: the index and the value pulse once, with the haptic tick.
     val pulse = remember { Animatable(0f) }
     LaunchedEffect(driver.detents) {
@@ -315,6 +319,7 @@ fun ZoomWheel(
                         val down = awaitFirstDown()
                         tracker.resetTracking()
                         tracker.addPointerInputChange(down)
+                        haptics.perform(Haptic.DRAG_START)
                         driver.start()
                         horizontalDrag(down.id) { change ->
                             tracker.addPointerInputChange(change)
@@ -370,7 +375,7 @@ fun ZoomWheel(
                 val major = majors.any { abs(it - v) < 0.05f }
                 rotate(angle, center) {
                     drawLine(
-                        ProColors.Label.copy(alpha = fade * if (major) 1f else 0.5f),
+                        ProColors.Label.copy(alpha = fade * (if (major) 1f else 0.5f + 0.25f * grab.coerceIn(0f, 1f))),
                         Offset(center.x, rim + 6.dp.toPx()),
                         Offset(center.x, rim + (if (major) 18.dp else 12.dp).toPx()),
                         strokeWidth = (if (major) 2.dp else 1.dp).toPx(),
@@ -390,10 +395,12 @@ fun ZoomWheel(
             }
             // The fixed index: it grows from nothing as the wheel opens, and pulses at each detent.
             val p = pulse.value
-            val indexLength = (18.dp + 6.dp * p).toPx() * reveal.coerceIn(0f, 1f)
-            if (p > 0f) {
+            val g = grab.coerceAtLeast(0f)
+            val indexLength = (18.dp + 4.dp * g + 6.dp * p).toPx() * reveal.coerceIn(0f, 1f)
+            val halo = (0.22f * g.coerceAtMost(1f) + 0.35f * p).coerceAtMost(0.5f)
+            if (halo > 0f) {
                 drawLine(
-                    ProColors.Safelight.copy(alpha = 0.35f * p),
+                    ProColors.Safelight.copy(alpha = halo),
                     Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 2.dp.toPx() + indexLength),
                     strokeWidth = 10.dp.toPx(), cap = StrokeCap.Round,
                 )
@@ -401,11 +408,11 @@ fun ZoomWheel(
             drawLine(
                 ProColors.Safelight,
                 Offset(center.x, rim + 2.dp.toPx()), Offset(center.x, rim + 2.dp.toPx() + indexLength),
-                strokeWidth = (3.dp + 1.dp * p).toPx(), cap = StrokeCap.Round,
+                strokeWidth = (3.dp + 1.dp * g + 1.dp * p).toPx(), cap = StrokeCap.Round,
             )
             // The value it points at, which swells a little at each detent.
             val valueTop = Offset(center.x - valueLayout.size.width / 2f, rim - valueLayout.size.height - 6.dp.toPx())
-            scale(1f + 0.1f * p, pivot = Offset(center.x, valueTop.y + valueLayout.size.height)) {
+            scale(1f + 0.06f * g + 0.1f * p, pivot = Offset(center.x, valueTop.y + valueLayout.size.height)) {
                 drawText(valueLayout, topLeft = valueTop, alpha = reveal.coerceIn(0f, 1f))
             }
         }

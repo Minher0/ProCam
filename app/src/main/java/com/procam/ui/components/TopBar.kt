@@ -293,8 +293,8 @@ private fun BarIcon(
         Modifier
             .size(44.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .glassPress(interaction, CircleShape, enabled)
             .clip(CircleShape)
-            .glassPress(interaction, enabled)
             .background(fill, CircleShape)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
@@ -370,7 +370,7 @@ private fun GlassChip(
             },
         contentAlignment = Alignment.Center,
     ) {
-        GlassSurface(ProShapes.Pill, Modifier.height(40.dp).glassPress(interaction, enabled), carriesText = true) {
+        GlassSurface(ProShapes.Pill, Modifier.height(40.dp).glassPress(interaction, ProShapes.Pill, enabled), carriesText = true) {
             Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, content = content)
         }
     }

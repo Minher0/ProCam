@@ -284,8 +284,8 @@ private fun RoundIcon(icon: ImageVector, description: String, onClick: () -> Uni
     Box(
         Modifier
             .size(44.dp)
+            .glassPress(interaction, CircleShape)
             .glass(CircleShape, LocalGlass.current)
-            .glassPress(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
@@ -306,8 +306,8 @@ private fun ViewerAction(icon: ImageVector, label: String, active: Boolean = fal
             .heightIn(min = 56.dp)
             .widthIn(min = 64.dp)
             // Rounded, not a capsule: a capsule's ends would cut into a long label ("Ouvrir avec").
+            .glassPress(interaction, ProShapes.Thumbnail)
             .clip(ProShapes.Thumbnail)
-            .glassPress(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { selected = active }
             .padding(horizontal = 6.dp, vertical = 5.dp),

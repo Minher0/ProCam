@@ -72,6 +72,12 @@ import com.procam.ui.theme.GlassTokens
 import com.procam.ui.theme.LocalGlass
 import com.procam.ui.theme.glass
 import com.procam.ui.theme.glassPress
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalViewConfiguration
+import com.procam.ui.theme.rememberHeldPress
 import androidx.compose.ui.graphics.Color
 import android.os.SystemClock
 import kotlinx.coroutines.coroutineScope
@@ -106,7 +112,7 @@ fun ShutterButton(
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val pressed = rememberHeldPress(interaction)
     val discScale by animateFloatAsState(
         when {
             pressed -> 0.86f
@@ -176,12 +182,14 @@ fun ShutterButton(
 fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val motion = LocalMotion.current
     val description = stringResource(R.string.cd_last_photo)
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .size(52.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .glassPress(interaction, ProShapes.Thumbnail, enabled = enabled && thumbnail != null)
             .glass(ProShapes.Thumbnail, LocalGlass.current)
-            .clickable(enabled = enabled && thumbnail != null, role = Role.Button, onClick = onClick)
+            .clickable(interaction, indication = null, enabled = enabled && thumbnail != null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
     ) {
         AnimatedContent(
@@ -218,8 +226,8 @@ fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bool
         modifier
             .size(52.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .glassPress(interaction, CircleShape, enabled)
             .glass(CircleShape, LocalGlass.current)
-            .glassPress(interaction, enabled)
             .clickable(enabled = enabled, interactionSource = interaction, indication = null, role = Role.Button) {
                 turns++
                 onClick()
@@ -288,12 +296,14 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
             CaptureMode.entries.forEach { m ->
                 val selected = m == mode
                 val color by animateColorAsState(if (selected) ProColors.Safelight else ProColors.Label, motion.defaultEffects(), label = "modeColor")
+                val press = remember { MutableInteractionSource() }
                 Box(
                     Modifier
                         .height(36.dp)
                         .onPlaced { c -> bounds[m] = c.positionInParent().x to c.size.width.toFloat() }
+                        .glassPress(press, ProShapes.Pill, enabled = enabled, swell = 1.06f, haptic = null)
                         .clip(ProShapes.Pill)
-                        .clickable(enabled = enabled, role = Role.Tab) {
+                        .clickable(press, indication = null, enabled = enabled, role = Role.Tab) {
                             if (!selected) {
                                 haptics.perform(Haptic.SEGMENT_TICK)
                                 onMode(m)
@@ -344,10 +354,32 @@ fun LensPills(
     val selected = lenses.firstOrNull { it.macro && it.cameraId == cameraId }
         ?: steps.lastOrNull { it.magnification <= magnification * 1.02f } ?: steps.firstOrNull() ?: lenses.first()
     val wheelShown = wheel?.visible == true
+    // Holding the capsule charges it: it swells and lights up over the long-press time (a tween on
+    // purpose: it shows time running), then the wheel takes over. Let go early: it springs back.
+    var holding by remember { mutableStateOf(false) }
+    val charge = remember { Animatable(0f) }
+    val longPress = LocalViewConfiguration.current.longPressTimeoutMillis.toInt()
+    LaunchedEffect(holding) {
+        if (holding && motion.enabled) {
+            charge.animateTo(1f, tween(longPress, easing = LinearEasing))
+        } else {
+            charge.animateTo(0f, motion.fastSpatial())
+        }
+    }
     Row(
         modifier
-            .then(if (wheel == null) Modifier else Modifier.pointerInput(wheel) { wheelGesture(wheel, haptics) })
+            .then(if (wheel == null) Modifier else Modifier.pointerInput(wheel) { wheelGesture(wheel, haptics) { holding = it } })
+            .graphicsLayer {
+                val s = 1f + HOLD_SWELL * charge.value
+                scaleX = s
+                scaleY = s
+            }
             .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .drawWithContent {
+                drawContent()
+                val c = charge.value.coerceIn(0f, 1f)
+                if (c > 0f) drawRoundRect(GlassTokens.PressGlow.copy(alpha = GlassTokens.PressGlow.alpha * c), cornerRadius = CornerRadius(size.height / 2f))
+            }
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -358,10 +390,12 @@ fun LensPills(
             val fill by animateColorAsState(if (isSel) GlassTokens.Thumb else GlassTokens.Thumb.copy(alpha = 0f), motion.defaultEffects(), label = "lensFill")
             val text = if (isSel) Format.zoom(magnification) + "\u00D7" else Format.zoom(lens.magnification)
             val description = if (lens.macro) stringResource(R.string.cd_lens_macro) else stringResource(R.string.cd_lens, Format.zoom(lens.magnification))
+            val press = remember { MutableInteractionSource() }
             Box(
                 Modifier
                     .size(44.dp)
-                    .clickable(enabled = !wheelShown, role = Role.Button) {
+                    .glassPress(press, CircleShape, enabled = !wheelShown, swell = LENS_SWELL, haptic = null)
+                    .clickable(press, indication = null, enabled = !wheelShown, role = Role.Button) {
                         haptics.perform(Haptic.SEGMENT_TICK)
                         onSelect(lens)
                     }
@@ -395,52 +429,64 @@ fun LensPills(
     }
 }
 
+/** The lens capsule while held, before the wheel opens; a lens under the finger. */
+private const val HOLD_SWELL = 0.06f
+private const val LENS_SWELL = 1.14f
+
 /**
  * Hold (long-press timeout) or drag sideways past the touch slop: the wheel opens and follows this
  * finger. Read in the Initial pass so that, once the wheel has the finger, the buttons under it
  * never see a click.
  */
-private suspend fun PointerInputScope.wheelGesture(wheel: ZoomWheelDriver, haptics: Haptics) {
+private suspend fun PointerInputScope.wheelGesture(wheel: ZoomWheelDriver, haptics: Haptics, onHold: (Boolean) -> Unit) {
     val tracker = VelocityTracker()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         tracker.resetTracking()
         tracker.addPointerInputChange(down)
         var started = wheel.visible
-        if (started) wheel.start()
-        var dragX = 0f
-        val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
-        while (true) {
-            val event = if (started) {
-                awaitPointerEvent(PointerEventPass.Initial)
-            } else {
-                withTimeoutOrNull((longPressAt - SystemClock.uptimeMillis()).coerceAtLeast(1L)) {
+        if (started) wheel.start() else onHold(true)
+        try {
+            var dragX = 0f
+            val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+            while (true) {
+                val event = if (started) {
                     awaitPointerEvent(PointerEventPass.Initial)
+                } else {
+                    withTimeoutOrNull((longPressAt - SystemClock.uptimeMillis()).coerceAtLeast(1L)) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                    }
                 }
-            }
-            if (event == null) {
-                started = true
-                haptics.perform(Haptic.LONG_PRESS)
-                wheel.start()
-                continue
-            }
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            tracker.addPointerInputChange(change)
-            val dx = change.positionChange().x
-            if (!started) {
-                dragX += dx
-                if (abs(dragX) > viewConfiguration.touchSlop) {
+                if (event == null) {
                     started = true
+                    onHold(false)
+                    haptics.perform(Haptic.LONG_PRESS)
                     wheel.start()
+                    continue
                 }
-            } else {
-                wheel.drag(dx)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                tracker.addPointerInputChange(change)
+                val dx = change.positionChange().x
+                if (!started) {
+                    dragX += dx
+                    if (abs(dragX) > viewConfiguration.touchSlop) {
+                        started = true
+                        onHold(false)
+                        wheel.start()
+                    }
+                } else {
+                    wheel.drag(dx)
+                }
+                if (started) event.changes.forEach { it.consume() }
+                if (!change.pressed) {
+                    if (started) wheel.release(tracker.calculateVelocity().x)
+                    break
+                }
             }
-            if (started) event.changes.forEach { it.consume() }
-            if (!change.pressed) {
-                if (started) wheel.release(tracker.calculateVelocity().x)
-                break
-            }
+        } finally {
+            onHold(false)
+            // The finger left without a lift (another pointer took over): let the wheel go too.
+            if (started && wheel.dragging) wheel.release(0f)
         }
     }
 }

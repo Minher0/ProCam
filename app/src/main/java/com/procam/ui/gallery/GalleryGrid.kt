@@ -170,8 +170,8 @@ fun GalleryGrid(
             Box(
                 Modifier
                     .size(44.dp)
+                    .glassPress(interaction, CircleShape)
                     .glass(CircleShape, LocalGlass.current)
-                    .glassPress(interaction)
                     .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) {

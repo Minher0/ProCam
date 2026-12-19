@@ -31,6 +31,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.procam.ui.theme.GlassTokens
+import com.procam.ui.theme.rememberHeldPress
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import com.procam.ui.theme.Haptic
 import com.procam.ui.theme.LocalHaptics
 import com.procam.ui.theme.LocalMotion
@@ -41,6 +48,8 @@ import com.procam.ui.theme.ProType
 private val Track = Color(0x3D787880)
 private val Thumb = Color(0xFF636366)
 private val TrackShape = RoundedCornerShape(10.dp)
+/** State layer of a pressed segment: white at 12 %. */
+private val PressLayer = Color(0x1FFFFFFF)
 
 /**
  * Segmented choice as Apple draws it: the selected value sits on a raised thumb that slides
@@ -65,6 +74,9 @@ internal fun <T> Segmented(
         if (index >= 0) pos.animateTo(index.toFloat(), motion.fastSpatial())
     }
     val count = options.size.coerceAtLeast(1)
+    // Pressing the selected value squeezes the thumb (fastSpatial), as Apple's control does.
+    var pressed by remember { mutableIntStateOf(-1) }
+    val squeeze by animateFloatAsState(if (pressed >= 0 && pressed == index) 0.94f else 1f, motion.fastSpatial(), label = "thumbSqueeze")
     Row(
         modifier
             .fillMaxWidth()
@@ -77,21 +89,32 @@ internal fun <T> Segmented(
                 if (index < 0) return@drawBehind
                 val w = size.width / count
                 val r = CornerRadius(8.dp.toPx())
-                val topLeft = Offset(pos.value * w, 0f)
-                drawRoundRect(Thumb, topLeft, Size(w, size.height), r)
-                drawRoundRect(GlassTokens.Rim, topLeft, Size(w, size.height), r, style = Stroke(GlassTokens.RimWidth.toPx()))
+                val tw = w * squeeze
+                val th = size.height * squeeze
+                val topLeft = Offset(pos.value * w + (w - tw) / 2f, (size.height - th) / 2f)
+                drawRoundRect(Thumb, topLeft, Size(tw, th), r)
+                drawRoundRect(GlassTokens.Rim, topLeft, Size(tw, th), r, style = Stroke(GlassTokens.RimWidth.toPx()))
             },
     ) {
-        options.forEach { (value, text) ->
+        options.forEachIndexed { i, (value, text) ->
             val isSel = value == selected
             val on = enabled(value)
+            val interaction = remember { MutableInteractionSource() }
+            val held = rememberHeldPress(interaction)
+            LaunchedEffect(held) {
+                if (held) pressed = i else if (pressed == i) pressed = -1
+            }
+            // Any other value lights up under the finger and its word shrinks a touch.
+            val layer by animateColorAsState(if (held && !isSel) PressLayer else Color.Transparent, motion.defaultEffects(), label = "segmentPress")
+            val shrink by animateFloatAsState(if (held) 0.95f else 1f, motion.fastSpatial(), label = "segmentLabel")
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(8.dp))
+                    .drawBehind { drawRect(layer) }
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = interaction,
                         indication = null,
                         enabled = on,
                         role = Role.Tab,
@@ -102,10 +125,12 @@ internal fun <T> Segmented(
                     .semantics { this.selected = isSel },
                 contentAlignment = Alignment.Center,
             ) {
+                Box(Modifier.graphicsLayer { scaleX = shrink; scaleY = shrink }) {
                 CompositionLocalProvider(
                     LocalContentColor provides if (on) ProColors.Label else ProColors.Label2.copy(alpha = 0.5f),
                     LocalTextStyle provides ProType.Footnote.copy(fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium),
                 ) { label(value, text) }
+                }
             }
         }
     }
