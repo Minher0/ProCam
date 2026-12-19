@@ -111,6 +111,17 @@ ui/       CameraViewModel (état, priorités, capture), CameraScreen (contenu sa
 - En zoom numérique sur une caméra logique, le DNG contient tout le champ du capteur actif (le recadrage n'est appliqué qu'au JPEG).
 - La qualité du RAW, les plages ISO et vitesse et la disponibilité de la balance des blancs en Kelvin dépendent de ce que le fabricant expose dans Camera2.
 
+## Mises à jour
+
+À partir de la 1.9.0, ProCam se met à jour depuis l'app :
+- au lancement (au plus deux fois par jour, désactivable dans Réglages › Mises à jour), il demande à l'API publique de GitHub la dernière release de ce dépôt ;
+- si elle est plus récente, un panneau montre ses notes avec **Mettre à jour** / **Plus tard** ;
+- l'APK téléchargé n'est installé que si son **empreinte SHA-256** correspond à celle que publie GitHub, et s'il s'agit bien de ProCam, en version plus récente, **signée avec la même clé** que l'app installée ; Android demande ensuite confirmation (et, la première fois, l'autorisation « Installer des applis inconnues »).
+
+Seule requête réseau de l'app : `api.github.com` (puis le téléchargement de l'APK). Aucune donnée personnelle n'est envoyée ; l'en-tête User-Agent contient seulement la version de ProCam.
+
+Pour publier une version : augmenter `versionCode` / `versionName` dans `app/build.gradle.kts`, ajouter `.github/release-notes/vX.Y.Z.md`, pousser sur `main`. Le workflow *Release* signe l'APK avec la clé stockée dans les secrets du dépôt (`PROCAM_KEYSTORE_BASE64`, `PROCAM_KEYSTORE_PASSWORD`, `PROCAM_KEY_ALIAS`) et publie la release.
+
 ## Identité visuelle
 
 Logo « Bord net », icône et guide d'usage : voir [`branding/`](branding/README.md).

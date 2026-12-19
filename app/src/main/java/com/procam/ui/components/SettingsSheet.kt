@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import com.procam.R
 import com.procam.camera.PeakingColor
 import com.procam.ui.AppSettings
+import com.procam.update.UpdateAction
+import com.procam.update.UpdateState
+import com.procam.update.UpdateUi
 import com.procam.ui.theme.Haptic
 import com.procam.ui.theme.LocalHaptics
 import com.procam.ui.theme.LocalMotion
@@ -54,6 +57,8 @@ fun SettingsSheet(
     onChange: (AppSettings) -> Unit,
     onDismiss: () -> Unit,
     onShowReport: () -> Unit = {},
+    update: UpdateUi? = null,
+    onUpdate: (UpdateAction) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val motion = LocalMotion.current
@@ -123,6 +128,17 @@ fun SettingsSheet(
                 ToggleRow(stringResource(R.string.settings_haptics), null, settings.haptics) { onChange(settings.copy(haptics = it)) }
             }
 
+            if (update != null) {
+                Section(stringResource(R.string.settings_updates)) {
+                    UpdateRow(update, onUpdate)
+                    Divider()
+                    ToggleRow(
+                        stringResource(R.string.settings_auto_update), stringResource(R.string.settings_auto_update_detail),
+                        update.autoCheck,
+                    ) { onUpdate(UpdateAction.AutoCheck(it)) }
+                }
+            }
+
             Section(stringResource(R.string.settings_diagnostics)) {
                 Row(
                     Modifier
@@ -165,6 +181,56 @@ private fun Section(title: String, content: @Composable () -> Unit) {
             .background(ProColors.SheetCell),
     ) { content() }
     Spacer(Modifier.height(20.dp))
+}
+
+/** The installed version, where the updater is, and the one action that makes sense now. */
+@Composable
+private fun UpdateRow(update: UpdateUi, onUpdate: (UpdateAction) -> Unit) {
+    val s = update.state
+    val release = when (s) {
+        is UpdateState.Available -> s.release
+        is UpdateState.NeedsPermission -> s.release
+        is UpdateState.Downloading -> s.release
+        is UpdateState.Installing -> s.release
+        is UpdateState.Failed -> s.release
+        else -> null
+    }
+    val status = when (s) {
+        UpdateState.Checking -> stringResource(R.string.update_checking)
+        UpdateState.UpToDate -> stringResource(R.string.update_up_to_date)
+        is UpdateState.Downloading -> stringResource(R.string.update_downloading, (s.progress * 100).toInt())
+        is UpdateState.Installing -> stringResource(R.string.update_installing)
+        is UpdateState.Failed -> stringResource(s.message)
+        else -> release?.let { stringResource(R.string.update_new, it.version) }
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.update_version, update.currentVersion), style = ProType.Body, color = ProColors.Label)
+            status?.let {
+                Text(it, style = ProType.Subhead, color = if (release != null && s !is UpdateState.Failed) ProColors.Safelight else ProColors.Label2)
+            }
+        }
+        val busy = s is UpdateState.Checking || s is UpdateState.Downloading || s is UpdateState.Installing
+        Box(
+            Modifier
+                .padding(start = 12.dp)
+                .clip(ProShapes.Pill)
+                .background(if (release != null) ProColors.Safelight else ProColors.Fill)
+                .clickable(enabled = !busy, role = Role.Button) {
+                    onUpdate(if (release != null) UpdateAction.Open(release) else UpdateAction.Check)
+                }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Text(
+                stringResource(if (release != null) R.string.update_install else R.string.update_check),
+                style = ProType.Footnote,
+                color = if (release != null) ProColors.Black else ProColors.Label,
+            )
+        }
+    }
 }
 
 @Composable

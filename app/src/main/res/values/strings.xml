@@ -182,4 +182,27 @@
         <item quantity="one">%d frame</item>
         <item quantity="other">%d frames</item>
     </plurals>
+    <string name="update_available_title">ProCam %1$s is available</string>
+    <string name="update_available_sub">You have %1$s · %2$s to download</string>
+    <string name="update_install">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading… %1$d %%</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_permission">To install the update, allow ProCam in “Install unknown apps”, then come back: it carries on by itself.</string>
+    <string name="update_allow">Allow</string>
+    <string name="update_retry">Try Again</string>
+    <string name="update_failed">The update failed.</string>
+    <string name="update_failed_signature">This file is not signed with ProCam’s key: it was not installed.</string>
+    <string name="update_failed_integrity">The downloaded file is damaged or not the expected one: it was not installed. Try again.</string>
+    <string name="update_unreachable">Couldn’t reach GitHub. Check the connection.</string>
+    <string name="update_verified">Before installing, ProCam checks the file’s fingerprint and that it is signed with ProCam’s key.</string>
+    <string name="settings_updates">Updates</string>
+    <string name="update_version">ProCam %1$s</string>
+    <string name="update_up_to_date">Up to date</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_check">Check Now</string>
+    <string name="update_new">Version %1$s available</string>
+    <string name="settings_auto_update">Check Automatically</string>
+    <string name="settings_auto_update_detail">About twice a day ProCam asks GitHub whether there is a newer version. Nothing personal is sent.</string>
+    <string name="cd_update_available">Update available</string>
 </resources>

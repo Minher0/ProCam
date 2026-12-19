@@ -62,6 +62,11 @@ import com.procam.ui.components.SettingsSheet
 import com.procam.ui.components.StabilizationState
 import com.procam.ui.components.PhotoFrameState
 import com.procam.ui.components.CameraReportDialog
+import com.procam.ui.components.UpdateSheet
+import com.procam.update.UpdateAction
+import com.procam.update.UpdateState
+import com.procam.update.UpdateUi
+import com.procam.update.UpdateViewModel
 import com.procam.ui.components.VideoBarState
 import com.procam.ui.components.ShutterButton
 import com.procam.ui.components.ThumbnailButton
@@ -93,7 +98,8 @@ import kotlinx.coroutines.flow.collectLatest
  * Only the small lens capsule, and the dial while it is in use, float over its bottom edge.
  */
 @Composable
-fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel) {
+fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: UpdateViewModel) {
+    val update by updates.ui.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val items by gallery.items.collectAsStateWithLifecycle()
     val stored by gallery.latest.collectAsStateWithLifecycle()
@@ -146,6 +152,14 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel) {
                     route = GalleryRoute(viewerKey = first.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY)
                 },
                 viewfinder = { modifier -> Viewfinder(vm, state, readout, stats, modifier) },
+                update = update,
+                onUpdate = { action ->
+                    if (action == UpdateAction.Allow) {
+                        runCatching { context.startActivity(updates.permissionIntent()) }
+                    } else {
+                        updates.on(action)
+                    }
+                },
             )
             GalleryHost(
                 items = items,
@@ -178,6 +192,8 @@ fun CameraScreenContent(
     initialSettingsOpen: Boolean = false,
     initialFormatMenuOpen: Boolean = false,
     initialStabilizationOpen: Boolean = false,
+    update: UpdateUi? = null,
+    onUpdate: (UpdateAction) -> Unit = {},
 ) {
     val motion = LocalMotion.current
     val haptics = rememberHaptics(state.settings.haptics)
@@ -239,6 +255,7 @@ fun CameraScreenContent(
                     onStabilization = { st -> actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = st.eis ?: it.eis) } },
                     locked = state.recording != null,
                     initialStabilizationOpen = initialStabilizationOpen,
+                    settingsBadge = update?.state is UpdateState.Available,
                     modifier = Modifier.statusBarsPadding(),
                 )
                 val pro = state.mode.pro
@@ -334,6 +351,23 @@ fun CameraScreenContent(
                     settingsOpen = false
                     report = actions.cameraReport()
                 },
+                update = update,
+                onUpdate = { action ->
+                    // The update panel takes over from the settings.
+                    if (action is UpdateAction.Open) settingsOpen = false
+                    onUpdate(action)
+                },
+            )
+        }
+        val release = update?.sheet
+        if (update != null && release != null && state.recording == null) {
+            UpdateSheet(
+                release = release,
+                currentVersion = update.currentVersion,
+                state = update.state,
+                onInstall = { onUpdate(UpdateAction.Install(release)) },
+                onLater = { onUpdate(UpdateAction.Later(release)) },
+                onAllow = { onUpdate(UpdateAction.Allow) },
             )
         }
         report?.let { CameraReportDialog(it, onDismiss = { report = null }) }

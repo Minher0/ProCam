@@ -523,6 +523,50 @@ class ScreenshotTest {
         captureScreenRoboImage("screenshots/19_photo_ratio_fr.png")
     }
 
+    private val release = com.procam.update.Release(
+        version = "1.9.0",
+        notes = "Nouveautés\n\u2022 Mises à jour dans l’app : ProCam détecte les nouvelles versions et les installe.\n\u2022 Vérification de l’empreinte et de la signature avant installation.",
+        apkUrl = "https://github.com/Minher0/ProCam/releases/download/v1.9.0/ProCam-1.9.0.apk",
+        apkSize = 2_900_000, sha256 = null, pageUrl = "",
+    )
+
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun updateSheetFrench() {
+        val update = com.procam.update.UpdateUi("1.8.0", com.procam.update.UpdateState.Available(release), autoCheck = true, sheet = release)
+        compose.setContent {
+            ProCamTheme {
+                CameraScreenContent(
+                    state = baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(thumbnail = thumbnail),
+                    readout = readout, stats = stats, orientation = 0, actions = NoActions,
+                    onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG), it) },
+                    update = update,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        captureScreenRoboImage("screenshots/21_update_fr.png")
+    }
+
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun settingsWithUpdateFrench() {
+        val update = com.procam.update.UpdateUi("1.8.0", com.procam.update.UpdateState.Available(release), autoCheck = true)
+        compose.setContent {
+            ProCamTheme {
+                CameraScreenContent(
+                    state = baseState(CaptureMode.PHOTO, CaptureFormat.JPEG),
+                    readout = readout, stats = stats, orientation = 0, actions = NoActions,
+                    onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(baseState(CaptureMode.PHOTO, CaptureFormat.JPEG), it) },
+                    initialSettingsOpen = true,
+                    update = update,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        captureScreenRoboImage("screenshots/22_settings_update_fr.png")
+    }
+
     @Test fun permission() {
         compose.setContent { ProCamTheme { PermissionScreen(permanentlyDenied = false, onAllow = {}, onOpenSettings = {}) } }
         compose.waitForIdle()

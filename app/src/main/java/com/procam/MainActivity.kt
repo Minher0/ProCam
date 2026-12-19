@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.procam.camera.CaptureMode
 import com.procam.gallery.GalleryViewModel
+import com.procam.update.UpdateViewModel
 import com.procam.ui.CameraScreen
 import com.procam.ui.CameraViewModel
 import com.procam.ui.components.PermissionScreen
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
     private val vm: CameraViewModel by viewModels()
     private val gallery: GalleryViewModel by viewModels()
+    private val updates: UpdateViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +71,7 @@ class MainActivity : ComponentActivity() {
                     granted = hasCameraPermission()
                     vm.onPermission(granted)
                     vm.onResume()
+                    updates.onResume()
                     onPauseOrDispose { vm.onPause() }
                 }
                 LaunchedEffect(granted) { vm.onPermission(granted) }
@@ -85,7 +88,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (granted) {
-                    CameraScreen(vm, gallery)
+                    CameraScreen(vm, gallery, updates)
                 } else {
                     val permanentlyDenied = asked && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
                     PermissionScreen(

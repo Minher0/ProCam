@@ -176,4 +176,27 @@
         <item quantity="many">%d images</item>
         <item quantity="other">%d images</item>
     </plurals>
+    <string name="update_available_title">ProCam %1$s est disponible</string>
+    <string name="update_available_sub">Vous avez la %1$s · %2$s à télécharger</string>
+    <string name="update_install">Mettre à jour</string>
+    <string name="update_later">Plus tard</string>
+    <string name="update_downloading">Téléchargement… %1$d %%</string>
+    <string name="update_installing">Installation…</string>
+    <string name="update_permission">Pour installer la mise à jour, autorisez ProCam dans « Installer des applis inconnues », puis revenez : la suite se fait seule.</string>
+    <string name="update_allow">Autoriser</string>
+    <string name="update_retry">Réessayer</string>
+    <string name="update_failed">La mise à jour a échoué.</string>
+    <string name="update_failed_signature">Ce fichier n’est pas signé avec la clé de ProCam : il n’a pas été installé.</string>
+    <string name="update_failed_integrity">Le fichier téléchargé est abîmé ou n’est pas celui attendu : il n’a pas été installé. Réessayez.</string>
+    <string name="update_unreachable">Impossible de joindre GitHub. Vérifiez la connexion.</string>
+    <string name="update_verified">Avant d’installer, ProCam vérifie l’empreinte du fichier et qu’il est bien signé avec la clé de ProCam.</string>
+    <string name="settings_updates">Mises à jour</string>
+    <string name="update_version">ProCam %1$s</string>
+    <string name="update_up_to_date">À jour</string>
+    <string name="update_checking">Recherche…</string>
+    <string name="update_check">Rechercher</string>
+    <string name="update_new">Version %1$s disponible</string>
+    <string name="settings_auto_update">Rechercher automatiquement</string>
+    <string name="settings_auto_update_detail">Deux fois par jour environ, ProCam demande à GitHub s’il existe une nouvelle version. Aucune donnée personnelle n’est envoyée.</string>
+    <string name="cd_update_available">Mise à jour disponible</string>
 </resources>

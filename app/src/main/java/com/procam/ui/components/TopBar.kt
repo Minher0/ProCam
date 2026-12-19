@@ -149,6 +149,8 @@ fun TopBar(
     photo: PhotoFrameState? = null,
     onPhotoRatio: (AspectRatio) -> Unit = {},
     onRawStack: (Int) -> Unit = {},
+    /** An update is waiting: a small amber dot on the settings button. */
+    settingsBadge: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(initialMenuOpen) }
     var stabOpen by remember { mutableStateOf(initialStabilizationOpen) }
@@ -210,7 +212,22 @@ fun TopBar(
         } else {
             Spacer(Modifier.size(48.dp))
         }
-        BarIcon(Icons.Outlined.Settings, stringResource(R.string.cd_settings), null, active = false, rotation = iconRotation, onClick = onSettings)
+        Box {
+            BarIcon(
+                Icons.Outlined.Settings, stringResource(R.string.cd_settings),
+                if (settingsBadge) stringResource(R.string.cd_update_available) else null,
+                active = false, rotation = iconRotation, onClick = onSettings,
+            )
+            if (settingsBadge) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(8.dp)
+                        .background(ProColors.Safelight, androidx.compose.foundation.shape.CircleShape),
+                )
+            }
+        }
     }
 }
 
