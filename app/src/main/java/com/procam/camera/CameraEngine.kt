@@ -120,7 +120,7 @@ class CameraEngine(context: Context) {
     /** The stills session is the night one (YUV + RAW bursts). */
     private var night = false
     /** Where night frames go while a burst runs. */
-    @Volatile private var nightSink: kotlinx.coroutines.channels.SendChannel<Image>? = null
+    @Volatile private var nightSink: kotlinx.coroutines.channels.SendChannel<Any>? = null
     private var rawReader: ImageReader? = null
     private var previewSurface: Surface? = null
     /** Video modes: the recorder's persistent input surface, part of the session from the start. */
@@ -856,13 +856,11 @@ class CameraEngine(context: Context) {
     }
 
     private fun onImageAvailable(reader: ImageReader) {
-        val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
         if (reader === yuvReader || (night && reader === rawReader)) {
-            // Night frames go to the burst being merged; outside one, they're dropped.
-            val sink = nightSink
-            if (sink == null || sink.trySend(image).isFailure) image.close()
+            drainNight(reader)
             return
         }
+        val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
         val target = pending?.let { if (reader === rawReader) it.raw else if (reader === jpegReader) it.jpeg else null }
         if (target == null || !target.complete(image)) image.close()
     }
@@ -965,12 +963,15 @@ class CameraEngine(context: Context) {
             }.build()
         }
 
-        val frames = kotlinx.coroutines.channels.Channel<Image>(capacity = NIGHT_BUFFERS * 2)
+        // Images, plus a wake-up (Unit) whenever the camera says a frame's image won't come.
+        val frames = kotlinx.coroutines.channels.Channel<Any>(capacity = kotlinx.coroutines.channels.Channel.UNLIMITED)
         nightSink = frames
         val first = CompletableDeferred<TotalCaptureResult>()
-        // Written from the camera thread (frames taken) and the merge (frames merged).
+        // Written from the camera thread (frames taken, images lost) and the merge (frames merged).
         val taken = java.util.concurrent.atomic.AtomicInteger(0)
         val mergedFrames = java.util.concurrent.atomic.AtomicInteger(0)
+        val expectedRaw = java.util.concurrent.atomic.AtomicInteger(if (raw != null) plan.frames else 0)
+        val expectedYuv = java.util.concurrent.atomic.AtomicInteger(if (yuv != null) plan.frames else 0)
         try {
             s.stopRepeating()
             s.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
@@ -980,7 +981,19 @@ class CameraEngine(context: Context) {
                 }
 
                 override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
-                    first.completeExceptionally(IllegalStateException("Capture failed: ${failure.reason}"))
+                    if (!failure.wasImageCaptured()) {
+                        if (raw != null) expectedRaw.decrementAndGet()
+                        if (yuv != null) expectedYuv.decrementAndGet()
+                    }
+                    taken.incrementAndGet()
+                    frames.trySend(Unit)
+                }
+
+                override fun onCaptureBufferLost(session: CameraCaptureSession, request: CaptureRequest, target: Surface, frameNumber: Long) {
+                    // This frame's image for that output is gone: merge without it.
+                    if (raw != null && target == raw.surface) expectedRaw.decrementAndGet()
+                    if (yuv != null && target == yuv.surface) expectedYuv.decrementAndGet()
+                    frames.trySend(Unit)
                 }
             }, handler)
 
@@ -999,9 +1012,13 @@ class CameraEngine(context: Context) {
                     val cr = yuv?.let { ByteArray(it.width * it.height / 4) }
                     var rawCount = 0
                     var yuvCount = 0
-                    while ((rawMerge != null && rawCount < plan.frames) || (yuvMerge != null && yuvCount < plan.frames)) {
-                        val image = withTimeoutOrNull(frameWaitMs) { frames.receive() }
-                            ?: throw IllegalStateException("Night burst: no frame from the camera after $frameWaitMs ms")
+                    while (rawCount < expectedRaw.get() || yuvCount < expectedYuv.get()) {
+                        val item = withTimeoutOrNull(frameWaitMs) { frames.receive() }
+                            ?: throw IllegalStateException(
+                                "Night burst: no frame from the camera after $frameWaitMs ms " +
+                                    "(RAW $rawCount/${expectedRaw.get()}, YUV $yuvCount/${expectedYuv.get()})",
+                            )
+                        val image = item as? Image ?: continue
                         if (image.format == ImageFormat.RAW_SENSOR && rawMerge != null && samples != null) {
                             NightFrames.copyRaw(image, samples)
                             if (rawCount == 0) reference = image else image.close()
@@ -1015,14 +1032,22 @@ class CameraEngine(context: Context) {
                         } else {
                             image.close()
                         }
+                        // A buffer was just freed: take any image that was waiting for one.
+                        handler.post {
+                            raw?.let { drainNight(it) }
+                            yuv?.let { drainNight(it) }
+                        }
                         val done = minOf(if (rawMerge != null) rawCount else Int.MAX_VALUE, if (yuvMerge != null) yuvCount else Int.MAX_VALUE)
                         if (mergedFrames.getAndSet(done) != done) onProgress(taken.get(), done, plan.frames)
+                    }
+                    if ((rawMerge != null && rawCount == 0) || (yuvMerge != null && yuvCount == 0)) {
+                        throw IllegalStateException("Night burst: the camera delivered no image (RAW $rawCount, YUV $yuvCount)")
                     }
                 } catch (e: Throwable) {
                     runCatching { reference?.close() }
                     throw e
                 }
-                Triple(rawMerge, yuvMerge, reference)
+                Triple(rawMerge?.takeIf { it.frames > 0 }, yuvMerge?.takeIf { it.frames > 0 }, reference)
             }
             val result = first.await()
             val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
@@ -1034,9 +1059,22 @@ class CameraEngine(context: Context) {
             frames.close()
             while (true) {
                 val leftover = frames.tryReceive().getOrNull() ?: break
-                leftover.close()
+                (leftover as? Image)?.close()
             }
             startRepeating()
+        }
+    }
+
+    /**
+     * Hands every image waiting in a night reader to the burst being merged (outside one, drops
+     * them). Android signals each image once: one that couldn't be taken then (all buffers held)
+     * is only picked up here, after the merge frees one ([captureNight] calls this again).
+     */
+    private fun drainNight(reader: ImageReader) {
+        while (true) {
+            val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
+            val sink = nightSink
+            if (sink == null || sink.trySend(image).isFailure) image.close()
         }
     }
 
@@ -1073,8 +1111,12 @@ class CameraEngine(context: Context) {
     // endregion
 
     companion object {
-        /** Image buffers per night stream: frames wait in them while earlier ones are merged. */
-        private const val NIGHT_BUFFERS = 4
+        /**
+         * Image buffers per night stream: a whole burst (NightPlan's most frames) waits in them
+         * while earlier frames are merged. With fewer, a camera that runs out of buffers drops
+         * the burst's later images.
+         */
+        private const val NIGHT_BUFFERS = 8
         /** Beyond a frame's exposure, how long a night burst waits for it. */
         private const val NIGHT_FRAME_WAIT_MS = 5_000L
         /** Marks the requests whose frames are recorded. */
