@@ -86,7 +86,6 @@ class FullResProbe(private val manager: CameraManager) {
             appendLine("Pas de RAW déclaré : test impossible")
             return
         }
-        vendorCharacteristics(c)
 
         val attempts = mutableListOf<Attempt>()
         attempts += Attempt("Référence ${mpLabel(binned)}, caméra $cameraId", cameraId, binned, ImageFormat.RAW_SENSOR, dumpAll = true)
@@ -140,29 +139,8 @@ class FullResProbe(private val manager: CameraManager) {
 
     private fun mpLabel(s: Size) = "%.1f Mpx".format(Locale.FRANCE, s.width.toLong() * s.height / 1e6)
 
-    /**
-     * Brand characteristics are not in the public key list; Android keeps them in a hidden
-     * table. Reading it may be refused on recent Android versions, which is reported as such.
-     */
-    private fun StringBuilder.vendorCharacteristics(c: CameraCharacteristics) {
-        val keys = runCatching {
-            val field = CameraCharacteristics::class.java.getDeclaredField("mProperties").apply { isAccessible = true }
-            val native = field.get(c)!!
-            val method = native.javaClass.getMethod("getAllVendorKeys", Class::class.java)
-            @Suppress("UNCHECKED_CAST")
-            (method.invoke(native, CameraCharacteristics.Key::class.java) as List<CameraCharacteristics.Key<*>>)
-        }
-        keys.onFailure { appendLine("Caractéristiques propres à la marque : liste interne inaccessible (${it.javaClass.simpleName})") }
-        keys.getOrNull()?.let { list ->
-            val present = list.mapNotNull { k -> runCatching { c.get(k) }.getOrNull()?.let { k.name to it } }
-            appendLine("Caractéristiques propres à la marque : ${present.size} renseignées sur ${list.size}")
-            present.filter { (name, _) -> CameraReport.relevant(name) || SIZE_WORDS.any { it in name.lowercase(Locale.US) } }
-                .sortedBy { it.first }
-                .forEach { (name, v) -> appendLine("  [carac.] $name = ${vendorValue(name, v)}") }
-        }
-    }
-
-    @SuppressLint("MissingPermission") // Only reachable from the viewfinder, after permission.
+    // The vendor gralloc usage (RenderScript bit) and session modes are not public constants.
+    @SuppressLint("MissingPermission", "WrongConstant") // Only reachable from the viewfinder, after permission.
     private suspend fun attempt(a: Attempt): String {
         var device: CameraDevice? = null
         var session: CameraCaptureSession? = null
@@ -433,7 +411,6 @@ class FullResProbe(private val manager: CameraManager) {
         const val SENSOR_MODE_TAG = "org.codeaurora.qcamera3.sensor_meta_data.current_mode"
         const val XIAOMI_OPERATION = "com.xiaomi.sessionparams.operation"
         const val XIAOMI_FULL_SIZE = "com.xiaomi.sessionparams.previewFullSize"
-        private val SIZE_WORDS = listOf("size", "dim", "sensor", "zoom", "mode")
         /** Vendor session mode of the 200 MP capture on the Xiaomi 17 Ultra. */
         const val VENDOR_MODE_200MP = 0x9004
         private const val USAGE_CPU = 0x3L
