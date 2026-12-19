@@ -26,6 +26,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,9 +43,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.procam.R
+import com.procam.camera.StockCameraExport
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen report of what the phone declares about its cameras and what it really applies,
@@ -50,6 +57,10 @@ import com.procam.ui.theme.ProType
 fun CameraReportDialog(report: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val shareTitle = stringResource(R.string.action_share)
+    val scope = rememberCoroutineScope()
+    val canExport = remember { StockCameraExport.isPresent(context) }
+    var exportResult by remember { mutableStateOf<Result<List<String>>?>(null) }
+    var exporting by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
@@ -84,6 +95,27 @@ fun CameraReportDialog(report: String, onDismiss: () -> Unit) {
             ) {
                 SelectionContainer {
                     Text(report, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = ProColors.Label)
+                }
+            }
+            if (canExport) {
+                // Temporary: copies the phone's camera app for analysis (Download/ProCam).
+                val label = when {
+                    exporting -> stringResource(R.string.report_export_running)
+                    else -> exportResult?.fold(
+                        onSuccess = { stringResource(R.string.report_export_done, it.joinToString(", ")) },
+                        onFailure = { stringResource(R.string.report_export_failed, it.message ?: it.javaClass.simpleName) },
+                    ) ?: stringResource(R.string.report_export_camera)
+                }
+                ReportButton(
+                    label,
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
+                    enabled = !exporting,
+                ) {
+                    exporting = true
+                    scope.launch {
+                        exportResult = runCatching { StockCameraExport.export(context) }
+                        exporting = false
+                    }
                 }
             }
             Row(
