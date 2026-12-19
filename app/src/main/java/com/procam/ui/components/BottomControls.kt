@@ -78,6 +78,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalViewConfiguration
 import com.procam.ui.theme.rememberHeldPress
+import com.procam.ui.CameraViewModel
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.graphics.Color
 import android.os.SystemClock
 import kotlinx.coroutines.coroutineScope
@@ -98,6 +104,9 @@ import kotlin.math.abs
  * the disc morphs into a red rounded square (tap again to cancel); during a long exposure an amber
  * arc fills the ring on the exposure's own clock (linear on purpose: it encodes time).
  * In the video modes the disc is red (record) and becomes the red stop square while recording.
+ *
+ * With [onBurstStart], holding past the long-press time shoots a burst until the finger lifts
+ * (it may slide off the button meanwhile); a shorter press is one photo, on release.
  */
 @Composable
 fun ShutterButton(
@@ -108,6 +117,8 @@ fun ShutterButton(
     modifier: Modifier = Modifier,
     video: Boolean = false,
     recording: Boolean = false,
+    onBurstStart: (() -> Unit)? = null,
+    onBurstEnd: () -> Unit = {},
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -141,14 +152,57 @@ fun ShutterButton(
             else -> R.string.cd_shutter
         },
     )
+    val click by rememberUpdatedState(onClick)
+    val burstStart by rememberUpdatedState(onBurstStart)
+    val burstEnd by rememberUpdatedState(onBurstEnd)
     Canvas(
         modifier
             .size(80.dp)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-                haptics.perform(Haptic.SHUTTER)
-                onClick()
+            .pointerInput(interaction) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val press = PressInteraction.Press(down.position)
+                    interaction.tryEmit(press)
+                    try {
+                        val canBurst = burstStart != null
+                        val up = if (canBurst) {
+                            withTimeoutOrNull(CameraViewModel.BURST_HOLD_MS) { waitForUpOrCancellation() }
+                        } else {
+                            waitForUpOrCancellation()
+                        }
+                        when {
+                            up != null -> {
+                                up.consume()
+                                haptics.perform(Haptic.SHUTTER)
+                                click()
+                            }
+                            canBurst && currentEvent.changes.any { it.pressed } -> {
+                                // Held: a burst, until every finger is up, wherever it went.
+                                haptics.perform(Haptic.LONG_PRESS)
+                                burstStart?.invoke()
+                                try {
+                                    do {
+                                        val e = awaitPointerEvent()
+                                        e.changes.forEach { it.consume() }
+                                    } while (e.changes.any { it.pressed })
+                                } finally {
+                                    burstEnd()
+                                }
+                            }
+                        }
+                    } finally {
+                        interaction.tryEmit(PressInteraction.Release(press))
+                    }
+                }
             }
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+                role = Role.Button
+                onClick {
+                    click()
+                    true
+                }
+            },
     ) {
         val ring = 4.dp.toPx()
         val r = size.minDimension / 2f

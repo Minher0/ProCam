@@ -50,6 +50,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,8 @@ data class UiMessage(
     @param:StringRes val text: Int,
     val detail: String? = null,
     val id: Long = SystemClock.uptimeMillis(),
+    /** Format arguments of [text]. */
+    val args: List<Any> = emptyList(),
 )
 
 /** A long exposure in progress, so the shutter ring can show it on the same clock. */
@@ -143,7 +146,16 @@ data class CameraUiState(
     val recording: RecordingClock? = null,
     /** A night shot under way: frames taken so far out of the burst, then the merge. */
     val night: NightProgress? = null,
+    /** A burst under way: photos taken so far. */
+    val burst: Int? = null,
 ) {
+    /**
+     * Holding the shutter shoots a burst: in Photo and Pro, without night mode or the timer, when
+     * JPEGs are written (a burst is in JPEG, to keep the pace), and when the setting is on.
+     */
+    val burstAvailable: Boolean
+        get() = settings.burst && !mode.video && !nightActive && timer == TimerDelay.OFF && effectiveFormat.jpeg
+
     /** Night mode applies: Photo mode with the moon on. */
     val nightActive: Boolean get() = mode == CaptureMode.PHOTO && settings.night
 
@@ -200,6 +212,9 @@ interface CameraActions {
     fun setManual(transform: (ManualValues) -> ManualValues)
     fun selectLens(option: LensOption)
     fun onShutter()
+    /** The shutter is held past the long-press time: photos follow one another until [stopBurst]. */
+    fun startBurst()
+    fun stopBurst()
     fun flipCamera()
     fun updateSettings(transform: (AppSettings) -> AppSettings)
     fun notify(@StringRes text: Int)
@@ -375,8 +390,51 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     /** Volume and camera keys. Returns false when the viewfinder is not showing. */
     fun onHardwareShutter(): Boolean {
-        if (suspended || !resumed || !_state.value.permissionGranted) return false
+        if (!isShutterKeyActive()) return false
         onShutter()
+        return true
+    }
+
+    private var keyHold: Job? = null
+    private var keyBursting = false
+
+    /**
+     * Volume down pressed. Where a burst can be shot, the photo waits for the key: let go before
+     * the long-press time and it is one photo; hold it and a burst runs until the key comes up.
+     * Elsewhere (video, night, timer) it acts at once, as the other keys do.
+     */
+    fun onBurstKeyDown(): Boolean {
+        if (!isShutterKeyActive()) return false
+        val s = _state.value
+        if (keyHold != null || keyBursting) return true
+        if (!s.burstAvailable || s.capturing || s.recording != null || s.countdown != null) {
+            onShutter()
+            return true
+        }
+        keyHold = viewModelScope.launch {
+            delay(BURST_HOLD_MS)
+            keyHold = null
+            keyBursting = true
+            startBurst()
+        }
+        return true
+    }
+
+    /** Volume down released: the photo of a short press, or the end of the burst. */
+    fun onBurstKeyUp(): Boolean {
+        val pending = keyHold
+        when {
+            pending != null -> {
+                pending.cancel()
+                keyHold = null
+                onShutter()
+            }
+            keyBursting -> {
+                keyBursting = false
+                stopBurst()
+            }
+            else -> return isShutterKeyActive()
+        }
         return true
     }
 
@@ -817,6 +875,97 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         }
     }
 
+    private var burstJob: Job? = null
+    @Volatile private var burstHeld = false
+
+    /**
+     * A burst: JPEG after JPEG, back to back, while the shutter is held (at most [MAX_BURST]).
+     * Each JPEG is copied out of the camera's buffer at once and written in the background, so
+     * the camera never waits for the storage, and a slow storage only slows the burst (a short
+     * queue) rather than filling the memory. No flash, no flash metering between frames.
+     */
+    override fun startBurst() {
+        val s = _state.value
+        if (!s.burstAvailable || s.capturing || s.switching || s.recording != null || s.countdown != null) {
+            onShutter()
+            return
+        }
+        val info = s.info ?: return
+        val quality = s.settings.jpegQuality
+        burstHeld = true
+        _state.value = s.copy(capturing = true, burst = 0)
+        // One flash of the viewfinder for the whole burst: one per frame would strobe.
+        _shutterEvents.tryEmit(SystemClock.uptimeMillis())
+        burstJob = viewModelScope.launch {
+            val queue = Channel<Pair<ByteArray, Long>>(BURST_QUEUE)
+            var saved = 0
+            var lastSaved: Uri? = null
+            var saveError: Throwable? = null
+            val writer = launch(Dispatchers.IO) {
+                for ((bytes, at) in queue) {
+                    try {
+                        lastSaved = saver.saveJpeg(bytes, at)
+                        saved++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Burst frame save failed", e)
+                        saveError = e
+                    }
+                }
+            }
+            var taken = 0
+            try {
+                while (burstHeld && taken < MAX_BURST) {
+                    val orientation = _orientation.value
+                    val rotation = Geometry.jpegOrientation(info.sensorOrientation, orientation, info.isFront)
+                    val takenAt = System.currentTimeMillis()
+                    val frames = engine.capture(StillSpec(CaptureFormat.JPEG, rotation, quality, burst = true))
+                    val bytes = try {
+                        frames.jpeg?.let(::jpegBytesOf)
+                    } finally {
+                        frames.close()
+                    }
+                    bytes ?: break
+                    taken++
+                    val thumb = runCatching { frameSource?.invoke() }.getOrNull()
+                    _state.value = _state.value.let { st ->
+                        st.copy(burst = taken, thumbnail = thumb?.let { Thumbnail(it, orientation, takenAt) } ?: st.thumbnail)
+                    }
+                    queue.send(bytes to takenAt)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The frames already taken are still written; say why the burst stopped.
+                Log.e(TAG, "Burst capture stopped", e)
+                showMessage(R.string.msg_capture_failed, MediaSaver.reason(e))
+            } finally {
+                queue.close()
+                burstHeld = false
+                _state.value = _state.value.copy(capturing = false, burst = null)
+            }
+            writer.join()
+            lastSaved?.let { _state.value = _state.value.copy(lastUri = it) }
+            val error = saveError
+            when {
+                error != null && MediaSaver.isOutOfSpace(error) -> showMessage(R.string.msg_save_no_space)
+                error != null -> _state.value = _state.value.copy(message = UiMessage(R.string.msg_burst_partial, MediaSaver.reason(error), args = listOf(saved, taken)))
+                taken > 1 -> _state.value = _state.value.copy(message = UiMessage(R.string.msg_burst_saved, args = listOf(saved)))
+            }
+        }
+    }
+
+    override fun stopBurst() {
+        burstHeld = false
+    }
+
+    private fun jpegBytesOf(image: android.media.Image): ByteArray {
+        val buffer = image.planes[0].buffer
+        buffer.rewind()
+        return ByteArray(buffer.remaining()).also { buffer.get(it) }
+    }
+
     private fun capture() {
         val s = _state.value
         val info = s.info ?: return
@@ -983,5 +1132,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         private const val MAX_AUTO_SHUTTER_NS = 250_000_000L
         private const val METER_DEADBAND_EV = 0.12f
         private const val FOCUS_HOLD_MS = 6_000L
+        /** Held this long, the shutter (on screen or volume down) starts a burst. */
+        const val BURST_HOLD_MS = 350L
+        /** Longest burst; and JPEGs waiting for the storage before the burst slows to its pace. */
+        private const val MAX_BURST = 200
+        private const val BURST_QUEUE = 6
     }
 }

@@ -40,6 +40,8 @@ data class AppSettings(
     val gyroflow: Boolean = false,
     /** Night mode in Photo: a burst of longer exposures, aligned and merged (RAW and JPEG). */
     val night: Boolean = false,
+    /** Burst while the shutter (on screen, or volume down) is held, in Photo and Pro. */
+    val burst: Boolean = true,
 ) {
     /**
      * Optical stabilisation as the camera gets it. Filming for Gyroflow it stays on only when the
@@ -83,6 +85,7 @@ class SettingsStore(context: Context) {
         eis = prefs.getBoolean("eis", true),
         gyroflow = prefs.getBoolean("gyroflow", false),
         night = prefs.getBoolean("night", false),
+        burst = prefs.getBoolean("burst", true),
     )
 
     fun save(s: AppSettings) {
@@ -108,6 +111,7 @@ class SettingsStore(context: Context) {
             putBoolean("eis", s.eis)
             putBoolean("gyroflow", s.gyroflow)
             putBoolean("night", s.night)
+            putBoolean("burst", s.burst)
         }
     }
 

@@ -157,6 +157,8 @@ class ScreenshotTest {
     }
 
     private object NoActions : CameraActions {
+        override fun startBurst() = Unit
+        override fun stopBurst() = Unit
         override fun cycleFlash() = Unit
         override fun cycleTimer() = Unit
         override fun setFormat(format: CaptureFormat) = Unit
@@ -202,6 +204,7 @@ class ScreenshotTest {
             if (state.settings.grid) GridOverlay()
             state.focusPoint?.let { FocusReticle(it.x, it.y, 1, focused = true, locked = false, evFraction = 0f) }
             state.recording?.let { RecordingBadge(it, Modifier.align(Alignment.TopCenter).padding(top = topInset).padding(12.dp)) }
+            state.burst?.let { com.procam.ui.components.BurstBadge(it, Modifier.align(Alignment.TopCenter).padding(top = topInset).padding(12.dp)) }
             if (state.mode.pro && state.settings.histogram) {
                 Histogram(stats, Modifier.align(Alignment.TopStart).padding(top = topInset).padding(12.dp))
             }
@@ -266,6 +269,12 @@ class ScreenshotTest {
             ),
         )
         compose.onRoot().captureRoboImage("screenshots/25_night_burst.png")
+    }
+
+    /** A burst under way: 12 photos so far, the count on glass under the top bar. */
+    @Test fun burst() {
+        render(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(burst = 12, capturing = true))
+        compose.onRoot().captureRoboImage("screenshots/26_burst.png")
     }
 
     @Test fun proModeIsoDial() {

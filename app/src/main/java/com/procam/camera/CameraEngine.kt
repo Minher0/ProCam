@@ -96,6 +96,8 @@ data class StillSpec(
     val format: CaptureFormat,
     val jpegOrientation: Int,
     val jpegQuality: Int,
+    /** A frame of a burst: no flash and no flash metering first, so the frames follow at pace. */
+    val burst: Boolean = false,
 )
 
 /**
@@ -876,9 +878,9 @@ class CameraEngine(context: Context) {
         val preview = previewSurface ?: throw IllegalStateException("Camera not ready")
         val camInfo = info!!
         val chars = characteristics!!
-        val p = paramsFlow.value
+        val p = paramsFlow.value.let { if (spec.burst && it.flash != FlashMode.TORCH) it.copy(flash = FlashMode.OFF) else it }
 
-        val needsPrecapture = !p.manualExposure && camInfo.hasFlash &&
+        val needsPrecapture = !spec.burst && !p.manualExposure && camInfo.hasFlash &&
             (p.flash == FlashMode.AUTO || p.flash == FlashMode.ON)
         if (needsPrecapture) precapture(s, dev, preview, p)
 

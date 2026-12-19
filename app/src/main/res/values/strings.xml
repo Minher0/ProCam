@@ -214,4 +214,9 @@
     <string name="night_saving">Saving…</string>
     <string name="msg_night_jpeg_lost">Night DNG saved; the camera didn\'t deliver the frames for the JPEG.</string>
     <string name="msg_night_raw_lost">Night JPEG saved; the camera didn\'t deliver the RAW frames.</string>
+    <string name="settings_burst">Burst</string>
+    <string name="settings_burst_detail">Hold the shutter, or volume down, to shoot photos in a row until you let go. In JPEG, to keep the pace.</string>
+    <string name="msg_burst_saved">Burst saved (%1$d)</string>
+    <string name="msg_burst_partial">Burst incomplete, saved: %1$d of %2$d</string>
+    <string name="cd_burst_count">Burst in progress: %1$d</string>
 </resources>

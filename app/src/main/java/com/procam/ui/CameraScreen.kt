@@ -86,6 +86,7 @@ import com.procam.ui.components.TopBar
 import com.procam.ui.components.Viewfinder
 import com.procam.ui.components.rememberProModels
 import com.procam.ui.theme.LocalHaptics
+import com.procam.ui.theme.Haptic
 import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.rememberHaptics
@@ -240,6 +241,12 @@ fun CameraScreenContent(
         while (target - now > 180f) target -= 360f
         while (target - now < -180f) target += 360f
         iconRotation.animateTo(target, motion.defaultSpatial())
+    }
+
+    // A burst ticks once per photo (its start already had the long-press haptic).
+    LaunchedEffect(state.burst) {
+        val n = state.burst ?: return@LaunchedEffect
+        if (n > 0) haptics.perform(Haptic.SEGMENT_TICK)
     }
 
     var settingsOpen by remember { mutableStateOf(initialSettingsOpen) }
@@ -403,6 +410,8 @@ fun CameraScreenContent(
                             onClick = actions::onShutter,
                             video = state.mode.video,
                             recording = recording,
+                            onBurstStart = if (state.burstAvailable && !state.capturing) actions::startBurst else null,
+                            onBurstEnd = actions::stopBurst,
                         )
                         FlipButton(
                             onClick = actions::flipCamera,

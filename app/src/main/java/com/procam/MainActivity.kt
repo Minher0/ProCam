@@ -108,13 +108,26 @@ class MainActivity : ComponentActivity() {
     /** Volume keys and a hardware camera key act as the shutter, as on a real camera. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_CAMERA -> {
+            // Volume down also shoots bursts: held, it keeps shooting until it comes up.
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (event.repeatCount > 0 && vm.isShutterKeyActive()) return true
+                if (event.repeatCount == 0 && vm.onBurstKeyDown()) return true
+            }
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_CAMERA -> {
                 // Only while the viewfinder shows; in the gallery the keys keep their usual role.
                 if (event.repeatCount > 0 && vm.isShutterKeyActive()) return true
                 if (event.repeatCount == 0 && vm.onHardwareShutter()) return true
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> if (vm.onBurstKeyUp()) return true
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_CAMERA -> if (vm.isShutterKeyActive()) return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     private fun hasCameraPermission() =

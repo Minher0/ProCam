@@ -124,6 +124,10 @@ fun SettingsSheet(
                     }
                 }
                 Divider()
+                ToggleRow(stringResource(R.string.settings_burst), stringResource(R.string.settings_burst_detail), settings.burst) {
+                    onChange(settings.copy(burst = it))
+                }
+                Divider()
                 ToggleRow(stringResource(R.string.settings_dng_uncompressed), stringResource(R.string.settings_dng_uncompressed_detail), settings.uncompressedDng) {
                     onChange(settings.copy(uncompressedDng = it))
                 }

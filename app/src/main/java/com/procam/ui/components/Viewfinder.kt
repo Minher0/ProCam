@@ -101,6 +101,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import com.procam.ui.NightProgress
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.outlined.BurstMode
 import androidx.compose.ui.unit.Dp
 import com.procam.ui.theme.GlassVariant
 import com.procam.ui.theme.LocalGlass
@@ -415,6 +417,16 @@ fun Viewfinder(
                 state.recording?.let { last = it }
                 last?.let { RecordingBadge(it, Modifier.padding(bottom = 8.dp)) }
             }
+            // Burst: how many photos so far, on a glass capsule (the finger hides the shutter).
+            AnimatedVisibility(
+                state.burst != null,
+                enter = motion.fadeInEffect() + scaleIn(motion.fastSpatial(), initialScale = 0.9f),
+                exit = motion.fadeOutEffect(),
+            ) {
+                var last by remember { mutableIntStateOf(0) }
+                state.burst?.let { last = it }
+                BurstBadge(last, Modifier.padding(bottom = 8.dp))
+            }
             AnimatedVisibility(state.aeAfLocked, enter = motion.popupIn(androidx.compose.ui.graphics.TransformOrigin.Center), exit = motion.fadeOutEffect()) {
                 Box(
                     Modifier
@@ -442,7 +454,7 @@ fun Viewfinder(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(stringResource(msg.text), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
+                        Text(stringResource(msg.text, *msg.args.toTypedArray()), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
                         msg.detail?.let {
                             Text(it, style = ProType.Caption, color = ProColors.Label2, textAlign = TextAlign.Center)
                         }
@@ -476,6 +488,42 @@ fun Viewfinder(
                 .fillMaxSize()
                 .graphicsLayer { alpha = blink.value }
                 .background(ProColors.Black),
+        )
+    }
+}
+
+/** The burst's count. Each new photo makes the number pop (fastSpatial), the tick's twin. */
+@Composable
+fun BurstBadge(count: Int, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val pop = remember { Animatable(1f) }
+    LaunchedEffect(count) {
+        if (count > 0 && motion.enabled) {
+            pop.snapTo(1.18f)
+            pop.animateTo(1f, motion.fastSpatial())
+        }
+    }
+    val description = stringResource(R.string.cd_burst_count, count)
+    Row(
+        modifier
+            .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                liveRegion = LiveRegionMode.Polite
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.BurstMode, contentDescription = null, tint = ProColors.Safelight, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            count.toString(),
+            style = ProType.Value,
+            color = ProColors.Label,
+            modifier = Modifier.graphicsLayer {
+                scaleX = pop.value
+                scaleY = pop.value
+            },
         )
     }
 }

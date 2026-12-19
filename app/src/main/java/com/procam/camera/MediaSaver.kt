@@ -81,6 +81,11 @@ class MediaSaver(context: Context) {
         }
     }
 
+    /** One JPEG of a burst, already out of the camera's buffer. */
+    suspend fun saveJpeg(bytes: ByteArray, takenAt: Long): Uri = withContext(Dispatchers.IO) {
+        insert("${baseName(Date(takenAt))}.jpg", MIME_JPEG, takenAt) { out -> out.write(bytes) }
+    }
+
     private fun jpegBytes(image: Image): ByteArray {
         val buffer = image.planes[0].buffer
         buffer.rewind()
