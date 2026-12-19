@@ -68,6 +68,11 @@ import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
+import com.procam.ui.theme.GlassTokens
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.glass
+import com.procam.ui.theme.glassPress
+import androidx.compose.ui.graphics.Color
 import android.os.SystemClock
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -141,6 +146,8 @@ fun ShutterButton(
     ) {
         val ring = 4.dp.toPx()
         val r = size.minDimension / 2f
+        // A faint dark halo outside the ring keeps it readable over a white sky.
+        drawCircle(Color.Black.copy(alpha = 0.22f), radius = r - ring / 2f, style = Stroke(ring + 2.dp.toPx()))
         drawCircle(ProColors.Label, radius = r - ring / 2f, style = Stroke(ring))
         if (exposure != null) {
             drawArc(
@@ -172,10 +179,8 @@ fun ThumbnailButton(thumbnail: Thumbnail?, onClick: () -> Unit, modifier: Modifi
     Box(
         modifier
             .size(52.dp)
-            .clip(ProShapes.Thumbnail)
-            .background(ProColors.Fill)
-            .border(1.dp, ProColors.Separator, ProShapes.Thumbnail)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .glass(ProShapes.Thumbnail, LocalGlass.current)
             .clickable(enabled = enabled && thumbnail != null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
     ) {
@@ -208,13 +213,14 @@ fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bool
     val motion = LocalMotion.current
     var turns by remember { mutableIntStateOf(0) }
     val rotation by animateFloatAsState(turns * 180f, motion.defaultSpatial(), label = "flip")
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .size(52.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .clip(CircleShape)
-            .background(ProColors.Fill)
-            .clickable(enabled = enabled, role = Role.Button) {
+            .glass(CircleShape, LocalGlass.current)
+            .glassPress(interaction, enabled)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, role = Role.Button) {
                 turns++
                 onClick()
             },
@@ -229,7 +235,10 @@ fun FlipButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bool
     }
 }
 
-/** PHOTO / PRO / VIDEO / PRO VIDEO. A capsule slides under the selected word (fastSpatial). */
+/**
+ * PHOTO / PRO / VIDEO / PRO VIDEO on a clear glass capsule. A darker raised thumb slides under the
+ * selected word (fastSpatial), which turns amber: the accent stays legible on the thumb (9:1).
+ */
 @Composable
 fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val motion = LocalMotion.current
@@ -252,16 +261,25 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
     }
     Box(
         modifier
-            .height(36.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            // The capsule is read in the draw phase: no recomposition per animation frame.
+            .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .padding(3.dp)
+            .height(36.dp)
+            // The thumb is read in the draw phase: no recomposition per animation frame.
             .drawBehind {
                 if (w.value > 0f) {
                     drawRoundRect(
-                        ProColors.Fill,
+                        GlassTokens.Thumb,
                         topLeft = Offset(x.value, 0f),
                         size = Size(w.value, size.height),
                         cornerRadius = CornerRadius(size.height / 2f),
+                    )
+                    drawRoundRect(
+                        GlassTokens.Rim,
+                        topLeft = Offset(x.value, 0f),
+                        size = Size(w.value, size.height),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                        style = Stroke(GlassTokens.RimWidth.toPx()),
                     )
                 }
             },
@@ -269,7 +287,7 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             CaptureMode.entries.forEach { m ->
                 val selected = m == mode
-                val color by animateColorAsState(if (selected) ProColors.Safelight else ProColors.Label2, motion.defaultEffects(), label = "modeColor")
+                val color by animateColorAsState(if (selected) ProColors.Safelight else ProColors.Label, motion.defaultEffects(), label = "modeColor")
                 Box(
                     Modifier
                         .height(36.dp)
@@ -304,7 +322,7 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
 }
 
 /**
- * Lens buttons on a dimmed capsule. The selected one grows and shows the live magnification
+ * Lens buttons on a clear glass capsule. The selected one sits on a darker thumb, grows and shows the live magnification
  * ("2.4x"); the others show their nominal value. A macro lens shows a flower.
  *
  * Holding them, or dragging sideways across them, opens the zoom [wheel]; the same finger then
@@ -329,16 +347,15 @@ fun LensPills(
     Row(
         modifier
             .then(if (wheel == null) Modifier else Modifier.pointerInput(wheel) { wheelGesture(wheel, haptics) })
-            .clip(ProShapes.Pill)
-            .background(ProColors.Scrim)
-            .padding(4.dp),
+            .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         lenses.forEach { lens ->
             val isSel = lens == selected
             val size by animateDpAsState(if (isSel) 40.dp else 32.dp, motion.fastSpatial(), label = "lensSize")
-            val fill by animateColorAsState(if (isSel) ProColors.Fill else ProColors.Black.copy(alpha = 0f), motion.defaultEffects(), label = "lensFill")
+            val fill by animateColorAsState(if (isSel) GlassTokens.Thumb else GlassTokens.Thumb.copy(alpha = 0f), motion.defaultEffects(), label = "lensFill")
             val text = if (isSel) Format.zoom(magnification) + "\u00D7" else Format.zoom(lens.magnification)
             val description = if (lens.macro) stringResource(R.string.cd_lens_macro) else stringResource(R.string.cd_lens, Format.zoom(lens.magnification))
             Box(
@@ -354,7 +371,14 @@ fun LensPills(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(size).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(size)
+                        .clip(CircleShape)
+                        .background(fill)
+                        .then(if (isSel) Modifier.border(GlassTokens.RimWidth, GlassTokens.Rim, CircleShape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
                     if (lens.macro) {
                         Icon(
                             Icons.Rounded.LocalFlorist,

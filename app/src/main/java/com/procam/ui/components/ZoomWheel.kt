@@ -49,6 +49,8 @@ import com.procam.ui.theme.Haptics
 import com.procam.ui.theme.LocalHaptics
 import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
+import com.procam.ui.theme.GlassTokens
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.procam.ui.theme.ProType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -270,7 +272,10 @@ fun ZoomWheel(
             val center = Offset(size.width / 2f, WHEEL_TOP.toPx() + radius)
             val rim = center.y - radius
             driver.stopPx = radius * (DEG_PER_STOP * PI.toFloat() / 180f)
-            drawCircle(ProColors.Black.copy(alpha = 0.55f), radius, center)
+            // A large disc of clear glass: the veil, the body light and the bright rim along its top.
+            drawCircle(GlassTokens.ClearVeilText, radius, center)
+            drawCircle(GlassTokens.BodyLight, radius, center)
+            drawCircle(GlassTokens.Rim, radius, center, style = Stroke(GlassTokens.RimWidth.toPx()))
             val here = ZoomWheelDriver.log2(magnification)
             for (v in ticks) {
                 val angle = (ZoomWheelDriver.log2(v) - here) * DEG_PER_STOP

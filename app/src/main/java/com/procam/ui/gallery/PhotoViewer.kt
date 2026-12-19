@@ -86,6 +86,15 @@ import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
+import com.procam.ui.theme.GlassTokens
+import com.procam.ui.theme.GlassVariant
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.glass
+import com.procam.ui.theme.glassPress
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.selected
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -173,25 +182,27 @@ fun PhotoViewer(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to ProColors.Black.copy(alpha = 0.6f)))
                     .navigationBarsPadding()
-                    .padding(top = 24.dp, bottom = 8.dp),
+                    .padding(top = 24.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedVisibility(showInfo, enter = motion.expandIn(), exit = motion.collapseOut()) {
                     InfoCard(current, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                 }
+                // One glass capsule for the actions, floating over the photo: no band across it.
                 Row(
-                    Modifier.fillMaxWidth().widthIn(max = 600.dp).padding(horizontal = 8.dp),
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     ViewerAction(Icons.Outlined.Share, stringResource(R.string.action_share)) { onShare(current) }
-                    ViewerAction(
-                        Icons.Outlined.Info, stringResource(R.string.action_info),
-                        tint = if (showInfo) ProColors.Safelight else ProColors.Label,
-                    ) { showInfo = !showInfo }
+                    ViewerAction(Icons.Outlined.Info, stringResource(R.string.action_info), active = showInfo) { showInfo = !showInfo }
                     ViewerAction(Icons.Outlined.OpenInNew, stringResource(R.string.action_open_with)) { onOpenWith(current) }
-                    ViewerAction(Icons.Outlined.Delete, stringResource(R.string.action_delete), tint = ProColors.Signal) {
+                    ViewerAction(Icons.Outlined.Delete, stringResource(R.string.action_delete)) {
                         confirmDelete = current
                     }
                 }
@@ -233,28 +244,35 @@ fun PhotoViewer(
 
 @Composable
 private fun ViewerTopBar(item: GalleryItem, onClose: () -> Unit, onShowGrid: () -> Unit) {
+    // Glass over the photo, as on the camera screen: two round buttons and the date in a capsule.
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to ProColors.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
             .statusBarsPadding()
             .height(64.dp)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RoundIcon(Icons.Rounded.Close, stringResource(R.string.cd_close), onClose)
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(formatDate(item.dateTaken), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
-            Text(
-                when {
-                    item.isVideo -> stringResource(R.string.label_video)
-                    item.jpeg != null && item.raw != null -> "RAW + JPEG"
-                    item.raw != null -> "RAW"
-                    else -> "JPEG"
-                },
-                style = ProType.Caption,
-                color = if (item.raw != null) ProColors.Safelight else ProColors.Label2,
-            )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(formatDate(item.dateTaken), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
+                Text(
+                    when {
+                        item.isVideo -> stringResource(R.string.label_video)
+                        item.jpeg != null && item.raw != null -> "RAW + JPEG"
+                        item.raw != null -> "RAW"
+                        else -> "JPEG"
+                    },
+                    style = ProType.Caption,
+                    color = ProColors.Label,
+                )
+            }
         }
         RoundIcon(Icons.Outlined.GridView, stringResource(R.string.cd_all_photos), onShowGrid)
     }
@@ -262,33 +280,45 @@ private fun ViewerTopBar(item: GalleryItem, onClose: () -> Unit, onShowGrid: () 
 
 @Composable
 private fun RoundIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .size(48.dp)
-            .clip(ProShapes.Pill)
-            .clickable(role = Role.Button, onClick = onClick)
+            .size(44.dp)
+            .glass(CircleShape, LocalGlass.current)
+            .glassPress(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = ProColors.Label)
+        Icon(icon, contentDescription = null, tint = ProColors.Label, modifier = Modifier.size(22.dp))
     }
 }
 
+/** An action of the viewer's glass toolbar. Active (the info panel open): amber disc, black glyph. */
 @Composable
-private fun ViewerAction(icon: ImageVector, label: String, tint: Color = ProColors.Label, onClick: () -> Unit) {
+private fun ViewerAction(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+    val motion = LocalMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(if (active) GlassTokens.ActiveFill else GlassTokens.ActiveFill.copy(alpha = 0f), motion.defaultEffects(), label = "actionFill")
+    val glyph by animateColorAsState(if (active) GlassTokens.ActiveGlyph else ProColors.Label, motion.defaultEffects(), label = "actionGlyph")
     Column(
         Modifier
             .heightIn(min = 56.dp)
-            .widthIn(min = 72.dp)
-            .clip(ProShapes.Chip)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .widthIn(min = 64.dp)
+            // Rounded, not a capsule: a capsule's ends would cut into a long label ("Ouvrir avec").
+            .clip(ProShapes.Thumbnail)
+            .glassPress(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { selected = active }
+            .padding(horizontal = 6.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(4.dp))
-        Text(label, style = ProType.Caption, color = ProColors.Label2)
+        Box(Modifier.size(width = 40.dp, height = 28.dp).background(fill, ProShapes.Pill), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = glyph, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = ProType.Caption, color = ProColors.Label, maxLines = 1, softWrap = false)
     }
 }
 
@@ -302,8 +332,7 @@ private fun InfoCard(item: GalleryItem, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .widthIn(max = 560.dp)
-            .clip(ProShapes.Card)
-            .background(ProColors.Sheet)
+            .glass(ProShapes.Card, LocalGlass.current, GlassVariant.Regular)
             .padding(16.dp),
     ) {
         Text(formatDate(item.dateTaken), style = ProType.Headline, color = ProColors.Label)

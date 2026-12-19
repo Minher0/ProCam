@@ -1,0 +1,148 @@
+package com.procam.ui.theme
+
+import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+/**
+ * Liquid Glass for ProCam's functional layer: the controls that float over the picture. Never on
+ * content (photos, the settings' rows): glass on chrome, never on cards.
+ *
+ * Two variants, as Apple defines them:
+ * - [GlassVariant.Clear]: over the viewfinder and photos, where the image must stay prominent. A
+ *   dark dimming veil (Apple's 35% raised to 45%, 50% when the glass carries words, so labels
+ *   hold up even over a white sky) and a faint body light.
+ * - [GlassVariant.Regular]: menus and popovers, which carry text: nearly opaque elevated charcoal.
+ *
+ * Both get the rim that makes glass read as glass rather than a flat sticker: a hairline ring,
+ * brightest upper-left, faint along the sides, brighter again lower-right (a thick edge catching
+ * light). The camera preview is a TextureView the app can't sample, so the glass doesn't blur or
+ * bend it; Apple's clear variant is barely blurred anyway.
+ *
+ * With Android's high-contrast text on, every glass turns opaque (the reduced-transparency answer).
+ */
+enum class GlassVariant { Clear, Regular }
+
+@Immutable
+class GlassTheme(val opaque: Boolean)
+
+val LocalGlass = staticCompositionLocalOf { GlassTheme(opaque = false) }
+
+/** Reads Android's high-contrast text setting once per composition of the theme. */
+@Composable
+fun rememberGlassTheme(): GlassTheme {
+    val context = LocalContext.current
+    return remember(context) {
+        val highContrast = runCatching {
+            Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) == 1
+        }.getOrDefault(false)
+        GlassTheme(opaque = highContrast)
+    }
+}
+
+object GlassTokens {
+    /**
+     * Dimming veil for controls over media: Apple's 35% figure raised to 45%, so white glyphs keep
+     * 3.0 to 3.4:1 even over a white sky (35% gives 2.2 to 2.4:1).
+     */
+    val ClearVeil = Color(0x73000000)
+    /** Clear glass that carries words: 50%, white text 3.5 to 4.0:1 over a white backdrop. */
+    val ClearVeilText = Color(0x80000000)
+    /**
+     * An active control: the accent goes on the background, black glyph on top (11.8:1). Amber
+     * glyphs on clear glass over a bright scene fall to 2.2:1.
+     */
+    val ActiveFill = Color(0xFFFFB340)
+    val ActiveGlyph = Color(0xFF000000)
+    /** Selected item inside a glass group (the current lens): a darker raised thumb. */
+    val Thumb = Color(0xD91C1C1E)
+    /** Elevated charcoal (#1C1C1E) at 92%: menus stay legible over anything. */
+    val RegularFill = Color(0xEB1C1C1E)
+    /** High contrast / reduced transparency: no see-through at all. */
+    val OpaqueFill = Color(0xFF1C1C1E)
+    val PressedLight = Color(0x24FFFFFF)
+
+    /** The body's light: a little brighter at the top, as a lens is. */
+    val BodyLight = Brush.verticalGradient(0f to Color(0x14FFFFFF), 1f to Color(0x05FFFFFF))
+
+    /** The rim, brightest upper-left, faint along the sides, brighter lower-right. */
+    val Rim = Brush.linearGradient(
+        0f to Color(0x8CFFFFFF),
+        0.45f to Color(0x17FFFFFF),
+        1f to Color(0x4DFFFFFF),
+    )
+    val RimOpaque = Brush.linearGradient(listOf(Color(0x40FFFFFF), Color(0x40FFFFFF)))
+    val RimWidth = 0.75.dp
+}
+
+/** The glass material on any shape: veil, body light and rim. Clips its content to [shape]. */
+fun Modifier.glass(
+    shape: Shape,
+    theme: GlassTheme,
+    variant: GlassVariant = GlassVariant.Clear,
+    carriesText: Boolean = false,
+): Modifier {
+    val fill = when {
+        theme.opaque -> GlassTokens.OpaqueFill
+        variant == GlassVariant.Regular -> GlassTokens.RegularFill
+        carriesText -> GlassTokens.ClearVeilText
+        else -> GlassTokens.ClearVeil
+    }
+    return this
+        .clip(shape)
+        .background(fill, shape)
+        .then(if (theme.opaque) Modifier else Modifier.background(GlassTokens.BodyLight, shape))
+        .border(GlassTokens.RimWidth, if (theme.opaque) GlassTokens.RimOpaque else GlassTokens.Rim, shape)
+}
+
+/** A glass container: a capsule, a circle or a rounded panel. */
+@Composable
+fun GlassSurface(
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    variant: GlassVariant = GlassVariant.Clear,
+    carriesText: Boolean = false,
+    contentAlignment: Alignment = Alignment.Center,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(modifier.glass(shape, LocalGlass.current, variant, carriesText), contentAlignment = contentAlignment, content = content)
+}
+
+/**
+ * Press state for a glass control: it sinks a little (0.94, fastSpatial) and lights up
+ * (defaultEffects). Apple: without a press state a control "can feel unresponsive".
+ */
+@Composable
+fun Modifier.glassPress(interaction: MutableInteractionSource, enabled: Boolean = true): Modifier {
+    val motion = LocalMotion.current
+    val pressed by interaction.collectIsPressedAsState()
+    val down = pressed && enabled
+    val scale by animateFloatAsState(if (down) 0.94f else 1f, motion.fastSpatial(), label = "glassPressScale")
+    val light by animateColorAsState(if (down) GlassTokens.PressedLight else Color.Transparent, motion.defaultEffects(), label = "glassPressLight")
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .background(light)
+}

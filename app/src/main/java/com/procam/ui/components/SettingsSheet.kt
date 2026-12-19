@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.procam.R
 import com.procam.camera.PeakingColor
@@ -106,7 +107,7 @@ fun SettingsSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(8.dp).background(Color(c.argb), CircleShape))
                                 Spacer(Modifier.width(6.dp))
-                                Text(stringResource(label), style = ProType.Footnote)
+                                Text(stringResource(label))
                             }
                         }
                     }
@@ -119,7 +120,7 @@ fun SettingsSheet(
                     Spacer(Modifier.height(10.dp))
                     val qualities = listOf(90 to R.string.quality_standard, 95 to R.string.quality_high, 100 to R.string.quality_max)
                     Segmented(qualities, settings.jpegQuality, onSelect = { onChange(settings.copy(jpegQuality = it)) }) { _, label ->
-                        Text(stringResource(label), style = ProType.Footnote)
+                        Text(stringResource(label))
                     }
                 }
                 Divider()
@@ -176,13 +177,14 @@ fun SettingsSheet(
     }
 }
 
+/** A grouped section, its header in sentence case as Apple's current lists have it. */
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Text(
-        title.uppercase(),
-        style = ProType.Caption,
+        title,
+        style = ProType.Footnote.copy(fontWeight = FontWeight.SemiBold),
         color = ProColors.Label2,
-        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 6.dp),
+        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
     )
     Column(
         Modifier

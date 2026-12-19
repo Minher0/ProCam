@@ -70,6 +70,13 @@ import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
+import com.procam.ui.theme.GlassTokens
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.glass
+import com.procam.ui.theme.glassPress
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 
 /**
@@ -100,15 +107,18 @@ fun PhotoThumbnail(item: GalleryItem, modifier: Modifier = Modifier, sizePx: Int
     }
 }
 
-/** Small amber "RAW" tag, shown on photos that have a DNG. */
+/**
+ * Small "RAW" tag on photos that have a DNG: black on amber, as in the top bar, so it reads over
+ * any thumbnail (amber words on a thin veil fall to 2:1 over a bright one).
+ */
 @Composable
 fun RawBadge(modifier: Modifier = Modifier) {
     Text(
         "RAW",
-        style = ProType.Caption,
-        color = ProColors.Safelight,
+        style = ProType.Caption.copy(fontWeight = FontWeight.Bold),
+        color = GlassTokens.ActiveGlyph,
         modifier = modifier
-            .background(ProColors.Scrim, ProShapes.Pill)
+            .background(GlassTokens.ActiveFill, RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
@@ -133,8 +143,8 @@ fun DurationBadge(durationMs: Long, modifier: Modifier = Modifier) {
         style = ProType.Caption,
         color = ProColors.Label,
         modifier = modifier
-            .background(ProColors.Scrim, ProShapes.Pill)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
 
@@ -155,15 +165,17 @@ fun GalleryGrid(
             .background(ProColors.Black)
             .onSizeChanged { rootSize = it },
     ) {
-        Row(Modifier.statusBarsPadding().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.statusBarsPadding().height(60.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val interaction = remember { MutableInteractionSource() }
             Box(
                 Modifier
-                    .size(48.dp)
-                    .clip(ProShapes.Pill)
-                    .clickable(role = Role.Button, onClick = onBack),
+                    .size(44.dp)
+                    .glass(CircleShape, LocalGlass.current)
+                    .glassPress(interaction)
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back_to_camera), tint = ProColors.Label)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back_to_camera), tint = ProColors.Label, modifier = Modifier.size(22.dp))
             }
         }
         Column(Modifier.padding(start = 16.dp, bottom = 12.dp)) {

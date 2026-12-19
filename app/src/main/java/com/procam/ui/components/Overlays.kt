@@ -27,6 +27,9 @@ import com.procam.R
 import com.procam.camera.Format
 import com.procam.ui.RecordingClock
 import com.procam.ui.theme.ProShapes
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.GlassTokens
+import com.procam.ui.theme.glass
 import com.procam.ui.theme.ProType
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -239,7 +242,9 @@ fun Histogram(stats: FrameStats?, modifier: Modifier = Modifier) {
                 .fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
         ) {
-            drawRoundRect(ProColors.Scrim, cornerRadius = CornerRadius(10.dp.toPx()))
+            // A small pane of clear glass.
+            drawRoundRect(GlassTokens.ClearVeil, cornerRadius = CornerRadius(10.dp.toPx()))
+            drawRoundRect(GlassTokens.Rim, cornerRadius = CornerRadius(10.dp.toPx()), style = Stroke(GlassTokens.RimWidth.toPx()))
             val s = stats ?: return@Canvas
             val pad = 6.dp.toPx()
             val w = size.width - pad * 2
@@ -331,8 +336,8 @@ fun RecordingBadge(clock: RecordingClock, modifier: Modifier = Modifier) {
     val description = stringResource(R.string.cd_recording, time)
     Row(
         modifier
-            .background(ProColors.Black.copy(alpha = 0.6f), ProShapes.Pill)
-            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .glass(ProShapes.Pill, LocalGlass.current, carriesText = true)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
     ) {

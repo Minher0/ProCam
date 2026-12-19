@@ -9,6 +9,12 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import com.procam.ui.components.TopBarHeight
 import com.procam.gallery.GalleryViewModel
 import com.procam.gallery.LocalGalleryImages
 import com.procam.ui.gallery.GalleryHost
@@ -87,21 +93,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 /**
- * Layout (portrait, compact width):
+ * Layout (portrait, compact width): the viewfinder edge to edge, the controls floating on glass.
  *
- *   [ flash  timer   RAW + JPEG   settings ]   top bar, on black
- *   [                                      ]
- *   [        viewfinder 3:4                ]   grid, level, focus, histogram
- *   [                                      ]
- *   [  ---|---|---|-- dial --|---|---|---  ]   floating over the image, only while a Pro value is set
- *   [         .5   (1x)   2   3            ]   lens pills, floating (hidden under the dial)
- *   [   EV   ISO   SPEED   WB   FOCUS      ]   Pro bar        \
- *   [     PHOTO   PRO   VIDEO   PRO VIDEO  ]                   > on black, below the image
- *   [   [thumb]    ( O )     [flip]        ]                  /
+ *   ( flash timer )  ( RAW + JPEG )  ( moon gear )   three glass capsules over the picture
+ *   [                                            ]
+ *   [            viewfinder 3:4 / 9:16           ]   grid, level, focus, histogram
+ *   [                                            ]
+ *   [  ---|---|--- dial ---|---|---  ]               regular glass, only while a Pro value is set
+ *            ( .5  (1x)  2  3 )                       lens capsule (the wheel opens from it)
+ *   [ EV   ISO   SPEED   WB   FOCUS  ]               Pro bar, regular glass
+ *     ( PHOTO  PRO  VIDEO  PRO VIDEO )                mode capsule, a raised thumb under the mode
+ *     [thumb]        ( O )        (flip)
  *
- * The viewfinder fits whole between the top bar and the controls (smaller than the screen width
- * when it must, as a 9:16 video frame does): no permanent control or scrim covers what is recorded.
- * Only the small lens capsule, and the dial while it is in use, float over its bottom edge.
+ * No band or scrim crosses the picture: each control carries its own glass. With room to spare a
+ * 3:4 still slides down from under the top bar, so nothing covers it; a 9:16 video frame fills the
+ * height and the glass floats over its edges.
  */
 @Composable
 fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: UpdateViewModel) {
@@ -157,7 +163,7 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: Update
                     val first = items?.firstOrNull() ?: return@CameraScreenContent
                     route = GalleryRoute(viewerKey = first.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY)
                 },
-                viewfinder = { modifier -> Viewfinder(vm, state, readout, stats, modifier) },
+                viewfinder = { modifier, inset -> Viewfinder(vm, state, readout, stats, modifier, inset) },
                 update = update,
                 onUpdate = { action ->
                     if (action == UpdateAction.Allow) {
@@ -193,7 +199,7 @@ fun CameraScreenContent(
     orientation: Int,
     actions: CameraActions,
     onOpenLastPhoto: (TransformOrigin) -> Unit,
-    viewfinder: @Composable (Modifier) -> Unit,
+    viewfinder: @Composable (Modifier, topInset: Dp) -> Unit,
     latestPhoto: Thumbnail? = state.thumbnail,
     initialSettingsOpen: Boolean = false,
     initialFormatMenuOpen: Boolean = false,
@@ -237,60 +243,32 @@ fun CameraScreenContent(
         var rootSize by remember { mutableStateOf(IntSize(1, 1)) }
         var thumbBounds by remember { mutableStateOf(Rect.Zero) }
         Box(Modifier.fillMaxSize().background(ProColors.Black).onSizeChanged { rootSize = it }) {
-            Column(Modifier.fillMaxSize()) {
-                TopBar(
-                    flash = state.flash,
-                    hasFlash = state.info?.hasFlash == true,
-                    timer = state.timer,
-                    format = state.format,
-                    rawSupported = state.info?.supportsRaw == true,
-                    iconRotation = { iconRotation.value },
-                    onFlash = actions::cycleFlash,
-                    onTimer = actions::cycleTimer,
-                    onFormat = actions::setFormat,
-                    onSettings = { settingsOpen = true },
-                    initialMenuOpen = initialFormatMenuOpen,
-                    video = if (state.mode.video) {
-                        VideoBarState(
-                            active = state.activeVideo,
-                            support = state.videoSupport,
-                            slowMotion = state.slowMotionSupport,
-                            highSpeedInVideoMode = state.mode.pro && !state.settings.gyroflow && state.info?.highSpeedRanges?.isNotEmpty() == true,
-                        )
-                    } else null,
-                    // The session type is ProCam's to choose again from what is asked.
-                    onVideo = { spec -> actions.updateSettings { it.copy(video = spec.copy(highSpeedFps = 0)) } },
-                    stabilization = stabilizationState(state, readout),
-                    photo = if (state.mode.video) null else PhotoFrameState(
-                        ratio = state.photoRatio,
-                        ratios = state.info?.photoRatios.orEmpty(),
-                        jpegSize = state.photoSize,
-                        rawSize = state.info?.rawSize?.takeIf { state.info.supportsRaw },
-                    ),
-                    onPhotoRatio = { r -> actions.updateSettings { it.copy(photoRatio = r) } },
-                    night = if (state.mode == CaptureMode.PHOTO) state.settings.night else null,
-                    onNight = actions::toggleNight,
-                    onStabilization = { st ->
-                        // Filming for Gyroflow the EIS switch shows "off" without being the user's choice: keep theirs.
-                        actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = if (st.gyroflow) it.eis else st.eis ?: it.eis) }
-                    },
-                    locked = state.recording != null,
-                    initialStabilizationOpen = initialStabilizationOpen,
-                    settingsBadge = update?.state is UpdateState.Available,
-                    modifier = Modifier.statusBarsPadding(),
-                )
-                val pro = state.mode.pro
-                val recording = state.recording != null
-                // 3:4 for stills, 9:16 for video. The viewfinder fits whole in the space between the
-                // top bar and the controls: nothing permanent covers the frame being recorded.
-                val ratio = state.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    viewfinder(Modifier.aspectRatio(ratio))
+            val pro = state.mode.pro
+            val recording = state.recording != null
+            // 3:4 for stills, 9:16 for video (height over width of the landscape sensor size).
+            val ratio = state.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
+            var bottomChrome by remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+                // Edge to edge, from under the status bar. When the screen has room to spare the
+                // picture slides down out from under the top bar, so a 3:4 still is covered by
+                // nothing; a 9:16 video frame fills the height and the glass floats over it.
+                val frameHeight = minOf(maxWidth / ratio, maxHeight)
+                val slack = maxHeight - frameHeight - with(density) { bottomChrome.toDp() }
+                // With still more room, a third of it goes above the picture: it sits a little lower,
+                // nearer the controls, rather than leaving one wide black band under it.
+                val target = if (slack > TopBarHeight) TopBarHeight + (slack - TopBarHeight) / 3 else slack.coerceAtLeast(0.dp)
+                val animated by animateDpAsState(target, motion.defaultSpatial(), label = "frameTop")
+                // The spring may overshoot: never past either end.
+                val top = animated.coerceIn(0.dp, maxOf(target, TopBarHeight))
+                Box(
+                    Modifier.align(Alignment.TopCenter).padding(top = top).aspectRatio(ratio),
+                ) {
+                    viewfinder(Modifier.fillMaxSize(), (TopBarHeight - top).coerceAtLeast(0.dp))
                     // Night burst: hold still while the frames come in, then the merge.
                     var lastNight by remember { mutableStateOf(NightProgress(0, 1)) }
                     state.night?.let { lastNight = it }
-                    // The plain overload: this Box sits in a Column, whose scoped one would win.
-                    androidx.compose.animation.AnimatedVisibility(
+                    AnimatedVisibility(
                         visible = state.night != null,
                         enter = motion.fadeInEffect() + scaleIn(motion.fastSpatial(), initialScale = 0.95f),
                         exit = motion.fadeOutEffect(),
@@ -298,85 +276,117 @@ fun CameraScreenContent(
                     ) {
                         NightPill(state.night ?: lastNight)
                     }
-                    // Floating over the bottom of the image: the lens buttons on their own small
-                    // capsule, or the dial while a Pro value is being set (scrim only behind it).
-                    Column(
-                        Modifier.align(Alignment.BottomCenter).widthIn(max = 600.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                            lastActive?.let {
-                                ProDialPanel(
-                                    it,
-                                    Modifier
-                                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to ProColors.Black.copy(alpha = 0.6f)))
-                                        .padding(top = 12.dp, bottom = 4.dp),
-                                )
+                }
+            }
+
+            TopBar(
+                flash = state.flash,
+                hasFlash = state.info?.hasFlash == true,
+                timer = state.timer,
+                format = state.format,
+                rawSupported = state.info?.supportsRaw == true,
+                iconRotation = { iconRotation.value },
+                onFlash = actions::cycleFlash,
+                onTimer = actions::cycleTimer,
+                onFormat = actions::setFormat,
+                onSettings = { settingsOpen = true },
+                initialMenuOpen = initialFormatMenuOpen,
+                video = if (state.mode.video) {
+                    VideoBarState(
+                        active = state.activeVideo,
+                        support = state.videoSupport,
+                        slowMotion = state.slowMotionSupport,
+                        highSpeedInVideoMode = state.mode.pro && !state.settings.gyroflow && state.info?.highSpeedRanges?.isNotEmpty() == true,
+                    )
+                } else null,
+                // The session type is ProCam's to choose again from what is asked.
+                onVideo = { spec -> actions.updateSettings { it.copy(video = spec.copy(highSpeedFps = 0)) } },
+                stabilization = stabilizationState(state, readout),
+                photo = if (state.mode.video) null else PhotoFrameState(
+                    ratio = state.photoRatio,
+                    ratios = state.info?.photoRatios.orEmpty(),
+                    jpegSize = state.photoSize,
+                    rawSize = state.info?.rawSize?.takeIf { state.info.supportsRaw },
+                ),
+                onPhotoRatio = { r -> actions.updateSettings { it.copy(photoRatio = r) } },
+                night = if (state.mode == CaptureMode.PHOTO) state.settings.night else null,
+                onNight = actions::toggleNight,
+                onStabilization = { st ->
+                    // Filming for Gyroflow the EIS switch shows "off" without being the user's choice: keep theirs.
+                    actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = if (st.gyroflow) it.eis else st.eis ?: it.eis) }
+                },
+                locked = state.recording != null,
+                initialStabilizationOpen = initialStabilizationOpen,
+                settingsBadge = update?.state is UpdateState.Available,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+            )
+
+            // The controls float at the bottom, each on its own glass: no band or scrim across
+            // the picture.
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { bottomChrome = it.height }
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.widthIn(max = 600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // The dial while a Pro value is being set, otherwise the lens buttons.
+                    AnimatedVisibility(pro && active != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                        lastActive?.let { ProDialPanel(it, Modifier.padding(bottom = 8.dp)) }
+                    }
+                    AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
+                        Box(contentAlignment = Alignment.BottomCenter) {
+                            if (zoomRange != null) {
+                                ZoomWheel(wheel, state.magnification, zoomRange, wheelMajors, state.focal35AtOne)
                             }
-                        }
-                        AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
-                            Box(contentAlignment = Alignment.BottomCenter) {
-                                if (zoomRange != null) {
-                                    ZoomWheel(wheel, state.magnification, zoomRange, wheelMajors, state.focal35AtOne)
-                                }
-                                LensPills(
-                                    lenses = state.lenses,
-                                    magnification = state.magnification,
-                                    cameraId = state.cameraId,
-                                    onSelect = actions::selectLens,
-                                    modifier = Modifier.padding(bottom = 10.dp).graphicsLayer { alpha = pillsAlpha },
-                                    wheel = wheel.takeIf { zoomRange != null },
-                                )
-                            }
+                            LensPills(
+                                lenses = state.lenses,
+                                magnification = state.magnification,
+                                cameraId = state.cameraId,
+                                onSelect = actions::selectLens,
+                                modifier = Modifier.padding(bottom = 10.dp).graphicsLayer { alpha = pillsAlpha },
+                                wheel = wheel.takeIf { zoomRange != null },
+                            )
                         }
                     }
-                }
-
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(ProColors.Black)
-                        .navigationBarsPadding()
-                        .padding(top = 4.dp, bottom = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Column(Modifier.widthIn(max = 600.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        AnimatedVisibility(pro, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                            ProBar(models, state.activeControl, actions::setActiveControl, Modifier.padding(bottom = 4.dp))
-                        }
-                        ModeSwitch(state.mode, actions::setMode, Modifier.padding(vertical = 6.dp), enabled = !recording)
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 28.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ThumbnailButton(
-                                thumbnail = latestPhoto,
-                                onClick = {
-                                    // The viewer grows out of the thumbnail.
-                                    val c = thumbBounds.center
-                                    onOpenLastPhoto(TransformOrigin(c.x / rootSize.width, c.y / rootSize.height))
-                                },
-                                modifier = Modifier
-                                    .onGloballyPositioned { thumbBounds = it.boundsInRoot() }
-                                    .graphicsLayer { rotationZ = iconRotation.value },
-                                enabled = !recording,
-                            )
-                            ShutterButton(
-                                capturing = state.capturing,
-                                countingDown = state.countdown != null,
-                                exposure = state.exposure,
-                                onClick = actions::onShutter,
-                                video = state.mode.video,
-                                recording = recording,
-                            )
-                            FlipButton(
-                                onClick = actions::flipCamera,
-                                modifier = Modifier.graphicsLayer { rotationZ = iconRotation.value },
-                                enabled = !recording,
-                            )
-                        }
+                    AnimatedVisibility(pro, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                        ProBar(models, state.activeControl, actions::setActiveControl, Modifier.padding(bottom = 10.dp))
+                    }
+                    ModeSwitch(state.mode, actions::setMode, enabled = !recording)
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ThumbnailButton(
+                            thumbnail = latestPhoto,
+                            onClick = {
+                                // The viewer grows out of the thumbnail.
+                                val c = thumbBounds.center
+                                onOpenLastPhoto(TransformOrigin(c.x / rootSize.width, c.y / rootSize.height))
+                            },
+                            modifier = Modifier
+                                .onGloballyPositioned { thumbBounds = it.boundsInRoot() }
+                                .graphicsLayer { rotationZ = iconRotation.value },
+                            enabled = !recording,
+                        )
+                        ShutterButton(
+                            capturing = state.capturing,
+                            countingDown = state.countdown != null,
+                            exposure = state.exposure,
+                            onClick = actions::onShutter,
+                            video = state.mode.video,
+                            recording = recording,
+                        )
+                        FlipButton(
+                            onClick = actions::flipCamera,
+                            modifier = Modifier.graphicsLayer { rotationZ = iconRotation.value },
+                            enabled = !recording,
+                        )
                     }
                 }
             }

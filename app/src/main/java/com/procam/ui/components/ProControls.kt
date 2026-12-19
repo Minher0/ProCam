@@ -51,6 +51,10 @@ import com.procam.ui.theme.LocalHaptics
 import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProType
+import com.procam.ui.theme.ProShapes
+import com.procam.ui.theme.GlassVariant
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.glass
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -229,7 +233,10 @@ private fun buildModels(
     }
 }
 
-/** The row of value chips. Tap opens the dial; long-press returns the value to automatic. */
+/**
+ * The row of value chips, on regular glass: it carries dense words and amber values, which clear
+ * glass over a bright scene can't keep legible. Tap opens the dial; long-press returns to automatic.
+ */
 @Composable
 fun ProBar(
     models: List<ProModel>,
@@ -238,8 +245,12 @@ fun ProBar(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .glass(ProShapes.Card, LocalGlass.current, GlassVariant.Regular)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         models.forEach { model ->
             ProChip(
@@ -259,14 +270,14 @@ private fun ProChip(model: ProModel, selected: Boolean, onClick: () -> Unit, mod
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, motion.fastSpatial(), label = "chipScale")
-    val fill by animateColorAsState(if (selected) ProColors.Fill else Color.Transparent, motion.defaultEffects(), label = "chipFill")
+    val fill by animateColorAsState(if (selected) ProColors.FillPressed else Color.Transparent, motion.defaultEffects(), label = "chipFill")
     val valueColor by animateColorAsState(if (model.manual) ProColors.Safelight else ProColors.Label, motion.defaultEffects(), label = "chipValue")
-    val radius by animateFloatAsState(if (selected) 18f else 12f, motion.fastSpatial(), label = "chipRadius")
+    val radius by animateFloatAsState(if (selected) 16f else 12f, motion.fastSpatial(), label = "chipRadius")
     val autoText = stringResource(R.string.state_auto)
     val manualText = stringResource(R.string.state_manual)
     Column(
         modifier
-            .height(52.dp)
+            .height(48.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(radius.dp))
             .background(fill)
@@ -304,12 +315,19 @@ private fun ProChip(model: ProModel, selected: Boolean, onClick: () -> Unit, mod
     }
 }
 
-/** The dial for the selected control, with its Auto (or reset) button. */
+/** The dial for the selected control, with its Auto (or reset) button, on regular glass. */
 @Composable
 fun ProDialPanel(model: ProModel, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
-    Row(modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .glass(ProShapes.Card, LocalGlass.current, GlassVariant.Regular)
+            .padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val isReset = model.control == ProControl.EV
         val active = if (isReset) !model.manual else !model.manual
         val fill by animateColorAsState(if (active) ProColors.Safelight else ProColors.Fill, motion.defaultEffects(), label = "autoFill")

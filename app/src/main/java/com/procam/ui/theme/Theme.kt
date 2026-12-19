@@ -6,6 +6,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +109,8 @@ fun ProCamTheme(content: @Composable () -> Unit) {
             labelLarge = ProType.Footnote,
         ),
     ) {
-        ProvideMotion(content)
+        CompositionLocalProvider(LocalGlass provides rememberGlassTheme()) {
+            ProvideMotion(content)
+        }
     }
 }

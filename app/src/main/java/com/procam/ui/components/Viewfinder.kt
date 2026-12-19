@@ -101,6 +101,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import com.procam.ui.NightProgress
+import androidx.compose.ui.unit.Dp
+import com.procam.ui.theme.GlassVariant
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.glass
 
 private enum class Gesture { NONE, LONG, PINCH, SWIPE, EV }
 
@@ -111,6 +115,7 @@ fun Viewfinder(
     readout: LiveReadout,
     stats: FrameStats?,
     modifier: Modifier = Modifier,
+    topInset: Dp = 0.dp,
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -399,9 +404,9 @@ fun Viewfinder(
             )
         }
 
-        // Top of the viewfinder: histogram (Pro), AE/AF lock badge, transient messages.
+        // Top of the viewfinder, below the floating top bar: AE/AF lock badge, transient messages.
         Column(
-            Modifier.fillMaxSize().padding(12.dp),
+            Modifier.fillMaxSize().padding(top = topInset).padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Recording: red dot and running time, the first thing to check while filming.
@@ -415,7 +420,7 @@ fun Viewfinder(
                     Modifier
                         .background(ProColors.Safelight, ProShapes.Pill)
                         .clickable { vm.clearFocusLock() }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     Text(stringResource(R.string.ae_af_lock), style = ProType.Caption, color = ProColors.Black)
                 }
@@ -433,8 +438,8 @@ fun Viewfinder(
                     Column(
                         Modifier
                             .padding(top = 8.dp)
-                            .background(ProColors.Black.copy(alpha = 0.7f), ProShapes.Card)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .glass(ProShapes.Card, LocalGlass.current, GlassVariant.Regular)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(stringResource(msg.text), style = ProType.Footnote, color = ProColors.Label, textAlign = TextAlign.Center)
@@ -449,7 +454,7 @@ fun Viewfinder(
             visible = state.mode.pro && state.settings.histogram,
             enter = motion.fadeInEffect(),
             exit = motion.fadeOutEffect(),
-            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(top = topInset).padding(12.dp),
         ) {
             Histogram(stats)
         }
@@ -496,8 +501,8 @@ fun NightPill(p: NightProgress) {
     }
     Column(
         Modifier
-            .background(ProColors.Black.copy(alpha = 0.7f), ProShapes.Card)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .glass(ProShapes.Card, LocalGlass.current, GlassVariant.Regular)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

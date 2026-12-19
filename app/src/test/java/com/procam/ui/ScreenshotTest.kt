@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -179,7 +180,7 @@ class ScreenshotTest {
 
     /** A dusk landscape painted in place of the camera feed. */
     @Composable
-    private fun FakeViewfinder(state: CameraUiState, modifier: Modifier) {
+    private fun FakeViewfinder(state: CameraUiState, modifier: Modifier, topInset: Dp = 0.dp) {
         Box(modifier.clipToBounds()) {
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(Brush.verticalGradient(0f to Color(0xFF1E2C4F), 0.45f to Color(0xFFB8708A), 0.6f to Color(0xFFF2B27A)))
@@ -200,9 +201,9 @@ class ScreenshotTest {
             }
             if (state.settings.grid) GridOverlay()
             state.focusPoint?.let { FocusReticle(it.x, it.y, 1, focused = true, locked = false, evFraction = 0f) }
-            state.recording?.let { RecordingBadge(it, Modifier.align(Alignment.TopCenter).padding(12.dp)) }
+            state.recording?.let { RecordingBadge(it, Modifier.align(Alignment.TopCenter).padding(top = topInset).padding(12.dp)) }
             if (state.mode.pro && state.settings.histogram) {
-                Histogram(stats, Modifier.align(Alignment.TopStart).padding(12.dp))
+                Histogram(stats, Modifier.align(Alignment.TopStart).padding(top = topInset).padding(12.dp))
             }
         }
     }
@@ -219,7 +220,7 @@ class ScreenshotTest {
             ProCamTheme {
                 CameraScreenContent(
                     state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
-                    onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(state, it) },
+                    onOpenLastPhoto = { _ -> }, viewfinder = { m, inset -> FakeViewfinder(state, m, inset) },
                     initialSettingsOpen = settingsOpen, initialFormatMenuOpen = menuOpen,
                     initialStabilizationOpen = stabilizationOpen,
                     initialZoomWheel = zoomWheel,
@@ -434,7 +435,7 @@ class ScreenshotTest {
                 CameraScreenContent(
                     state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
                     onOpenLastPhoto = { _ -> },
-                    viewfinder = { modifier ->
+                    viewfinder = { modifier, _ ->
                         Box(modifier.clipToBounds()) {
                             androidx.compose.foundation.Image(
                                 scene.asImageBitmap(), null,
@@ -498,7 +499,7 @@ class ScreenshotTest {
                 CameraScreenContent(
                     state = state, readout = readout, stats = stats, orientation = 0, actions = NoActions,
                     onOpenLastPhoto = { _ -> },
-                    viewfinder = { modifier ->
+                    viewfinder = { modifier, _ ->
                         Box(modifier.clipToBounds()) {
                             androidx.compose.foundation.Image(
                                 scene.asImageBitmap(), null,
@@ -575,7 +576,7 @@ class ScreenshotTest {
                 CameraScreenContent(
                     state = baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(thumbnail = thumbnail),
                     readout = readout, stats = stats, orientation = 0, actions = NoActions,
-                    onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG), it) },
+                    onOpenLastPhoto = { _ -> }, viewfinder = { m, inset -> FakeViewfinder(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG), m, inset) },
                     update = update,
                 )
             }
@@ -594,7 +595,7 @@ class ScreenshotTest {
                 CameraScreenContent(
                     state = baseState(CaptureMode.PHOTO, CaptureFormat.JPEG),
                     readout = readout, stats = stats, orientation = 0, actions = NoActions,
-                    onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(baseState(CaptureMode.PHOTO, CaptureFormat.JPEG), it) },
+                    onOpenLastPhoto = { _ -> }, viewfinder = { m, inset -> FakeViewfinder(baseState(CaptureMode.PHOTO, CaptureFormat.JPEG), m, inset) },
                     initialSettingsOpen = true,
                     update = update,
                 )

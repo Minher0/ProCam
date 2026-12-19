@@ -52,6 +52,8 @@ import com.procam.camera.Format
 import com.procam.gallery.GalleryItem
 import com.procam.ui.theme.LocalMotion
 import com.procam.ui.theme.ProColors
+import com.procam.ui.theme.LocalGlass
+import com.procam.ui.theme.glass
 import com.procam.ui.theme.ProType
 import kotlinx.coroutines.delay
 
@@ -144,8 +146,7 @@ internal fun VideoPage(
             Box(
                 Modifier
                     .size(72.dp)
-                    .clip(CircleShape)
-                    .background(ProColors.Black.copy(alpha = 0.55f))
+                    .glass(CircleShape, LocalGlass.current)
                     .pointerInput(item.key) {
                         detectTapGestures(onTap = {
                             val p = player
