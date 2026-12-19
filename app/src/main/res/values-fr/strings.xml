@@ -166,4 +166,14 @@
     <string name="video_slow_note">Filmé à %1$d i/s et lu à 30 i/s (%2$d× plus lent), sans son. Exposition et mise au point automatiques à cette cadence.</string>
     <string name="video_high_speed_note">%1$d i/s par le mode haute vitesse de la caméra : exposition et mise au point automatiques.</string>
     <string name="video_pro_high_speed_note">60 i/s et ralenti : en mode Vidéo, car à ces cadences ce téléphone n’autorise que l’exposition automatique.</string>
+    <string name="raw_stack">Réduction du bruit RAW</string>
+    <string name="raw_stack_off">Non</string>
+    <string name="raw_stack_note_1">Une seule prise RAW : la plus rapide, la plus bruitée.</string>
+    <string name="raw_stack_note_4">4 prises RAW alignées et moyennées dans le DNG : deux fois moins de bruit, environ 1 s de prise. Restez immobile. Pas avec le flash.</string>
+    <string name="raw_stack_note_8">8 prises RAW : environ trois fois moins de bruit, environ 2 s de prise. Idéal sur trépied ou en tenant bien l’appareil.</string>
+    <plurals name="raw_stack_frames">
+        <item quantity="one">%d image</item>
+        <item quantity="many">%d images</item>
+        <item quantity="other">%d images</item>
+    </plurals>
 </resources>

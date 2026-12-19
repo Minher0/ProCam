@@ -26,6 +26,9 @@ import com.procam.camera.RequestParams
 import com.procam.camera.StillSpec
 import com.procam.camera.TimerDelay
 import com.procam.camera.EncoderSupport
+import com.procam.camera.DngFromCamera
+import com.procam.camera.RawStack
+import com.procam.camera.StillFrames
 import com.procam.camera.PendingVideo
 import com.procam.camera.VideoCodec
 import com.procam.camera.VideoFiles
@@ -702,21 +705,26 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         )
         _shutterEvents.tryEmit(SystemClock.uptimeMillis())
 
+        val stackCount = stackFrames(s, params)
         viewModelScope.launch {
             val frames = try {
                 engine.capture(StillSpec(s.effectiveFormat, rotation, s.settings.jpegQuality))
             } catch (e: CancellationException) {
+                _state.value = _state.value.copy(capturing = false, exposure = null)
                 throw e
             } catch (e: Exception) {
                 showMessage(R.string.msg_capture_failed, MediaSaver.reason(e))
                 null
-            } finally {
-                _state.value = _state.value.copy(capturing = false, exposure = null)
             }
-            if (frames == null) return@launch
+            if (frames == null) {
+                _state.value = _state.value.copy(capturing = false, exposure = null)
+                return@launch
+            }
+            val stack = if (stackCount > 1) stackRaw(frames, stackCount, params) else null
+            _state.value = _state.value.copy(capturing = false, exposure = null)
             if (thumb != null) _state.value = _state.value.copy(thumbnail = Thumbnail(thumb, orientation, takenAt))
             val saved = try {
-                saver.save(frames, rotation, takenAt)
+                saver.save(frames, rotation, takenAt, stack)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -725,6 +733,50 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             saved.any?.let { _state.value = _state.value.copy(lastUri = it) }
             reportSave(saved)
         }
+    }
+
+    /**
+     * How many RAW frames to average for this shot: the setting, when RAW is written, no flash may
+     * fire (it lights one frame only) and the frames fit in about two seconds.
+     */
+    private fun stackFrames(s: CameraUiState, params: RequestParams): Int {
+        val wanted = s.settings.rawStack
+        if (wanted <= 1 || !s.effectiveFormat.raw || s.info?.supportsRaw != true) return 1
+        if (params.flash == FlashMode.ON || params.flash == FlashMode.AUTO) return 1
+        val exposure = params.exposureNs ?: engine.readout.value.exposureNs.takeIf { it > 0 } ?: FRAME_NS
+        return (STACK_BUDGET_NS / maxOf(exposure, FRAME_NS)).toInt().coerceIn(1, wanted)
+    }
+
+    /**
+     * Takes the extra frames and averages them with the first. The amber ring of the shutter shows
+     * the progress: hold still. Whatever goes wrong (memory, a failed frame), the shot is kept
+     * with the frames merged so far, or as a single frame.
+     */
+    private suspend fun stackRaw(frames: StillFrames, count: Int, params: RequestParams): RawStack? {
+        val raw = frames.raw ?: return null
+        val exposure = params.exposureNs ?: engine.readout.value.exposureNs.takeIf { it > 0 } ?: FRAME_NS
+        val perFrameMs = maxOf(exposure, FRAME_NS) / 1_000_000L + STACK_MERGE_MS
+        _state.value = _state.value.copy(exposure = ExposureClock(SystemClock.uptimeMillis(), perFrameMs * (count - 1)))
+        val chars = frames.physicalCharacteristics ?: frames.characteristics
+        val stack = try {
+            withContext(Dispatchers.Default) {
+                DngFromCamera.stackFor(raw.width, raw.height, chars, frames.result)
+                    .also { st -> st.setReference { DngFromCamera.copyRaw(raw, it) } }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "RAW stack unavailable, single frame", t)
+            return null
+        }
+        try {
+            engine.captureRawFrames(count - 1, frames.result) { image -> stack.add { DngFromCamera.copyRaw(image, it) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "RAW stack stopped after ${stack.frames} frames", t)
+        }
+        return stack
     }
 
     // endregion
@@ -826,6 +878,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     companion object {
         private const val TAG = "ProCamVM"
+        /** One frame at 30 fps: the shortest time a stacked frame takes. */
+        private const val FRAME_NS = 33_333_333L
+        /** Stacks fit in about two seconds of capture. */
+        private const val STACK_BUDGET_NS = 2_000_000_000L
+        /** Rough time to copy, align and merge one 12 Mpx frame on a phone. */
+        private const val STACK_MERGE_MS = 250L
         /** Longest shutter speed the priority meter picks on its own: 1/4 s. */
         private const val MAX_AUTO_SHUTTER_NS = 250_000_000L
         private const val METER_DEADBAND_EV = 0.12f

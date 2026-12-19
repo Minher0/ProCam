@@ -12,8 +12,8 @@ android {
         applicationId = "com.procam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.7.0"
+        versionCode = 15
+        versionName = "1.8.0"
     }
 
     signingConfigs {

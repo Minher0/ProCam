@@ -23,6 +23,8 @@ data class AppSettings(
     val peakingColor: PeakingColor = PeakingColor.AMBER,
     val haptics: Boolean = true,
     val jpegQuality: Int = 95,
+    /** RAW frames averaged into each DNG (1 = a single frame). */
+    val rawStack: Int = 4,
     /** Shape of the stills (the JPEG; a DNG keeps the whole sensor). */
     val photoRatio: AspectRatio = AspectRatio.R4_3,
     /** Requested video format; the camera may record a lower one (see VideoSpec.resolve). */
@@ -32,6 +34,9 @@ data class AppSettings(
     /** Electronic stabilisation in the video modes. */
     val eis: Boolean = true,
 )
+
+/** Choices for [AppSettings.rawStack]: off, 4 or 8 frames. */
+val RAW_STACK_CHOICES = listOf(1, 4, 8)
 
 class SettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("procam", Context.MODE_PRIVATE)
@@ -55,6 +60,7 @@ class SettingsStore(context: Context) {
             slowMotion = prefs.getInt("videoSlowMotion", 0).takeIf { it in VideoSpec.SLOW_MOTION_RATES } ?: 0,
         ),
         photoRatio = enumOr(prefs.getString("photoRatio", null), AspectRatio.R4_3),
+        rawStack = prefs.getInt("rawStack", 4).takeIf { it in RAW_STACK_CHOICES } ?: 4,
         ois = prefs.getBoolean("ois", true),
         eis = prefs.getBoolean("eis", true),
     )
@@ -77,6 +83,7 @@ class SettingsStore(context: Context) {
             putString("videoRatio", s.video.ratio.name)
             putInt("videoSlowMotion", s.video.slowMotion)
             putString("photoRatio", s.photoRatio.name)
+            putInt("rawStack", s.rawStack)
             putBoolean("ois", s.ois)
             putBoolean("eis", s.eis)
         }

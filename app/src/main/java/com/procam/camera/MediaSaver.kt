@@ -38,8 +38,11 @@ class MediaSaver(context: Context) {
 
     fun baseName(now: Date = Date()): String = baseNameFor(now)
 
-    /** Saves the frames of one capture and closes their images, whatever happens. */
-    suspend fun save(frames: StillFrames, rotation: Int, takenAt: Long): Saved = withContext(Dispatchers.IO) {
+    /**
+     * Saves the frames of one capture and closes their images, whatever happens. With a [stack] of
+     * more than one frame, the DNG holds the averaged frames instead of the single RAW.
+     */
+    suspend fun save(frames: StillFrames, rotation: Int, takenAt: Long, stack: RawStack? = null): Saved = withContext(Dispatchers.IO) {
         val name = baseName(Date(takenAt))
         try {
             // JPEG first: it is the file people share, and the cheaper one to get right.
@@ -58,7 +61,11 @@ class MediaSaver(context: Context) {
             var rawError: Throwable? = null
             frames.raw?.let { image ->
                 try {
-                    rawUri = saveDng(frames, image, rotation, takenAt, "$name.dng")
+                    rawUri = if (stack != null && stack.frames > 1) {
+                        saveStackedDng(frames, stack, rotation, takenAt, "$name.dng")
+                    } else {
+                        saveDng(frames, image, rotation, takenAt, "$name.dng")
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "DNG save failed", e)
                     rawError = e
@@ -105,6 +112,42 @@ class MediaSaver(context: Context) {
                 buffered.flush()
             }
         }
+    }
+
+    /**
+     * A stacked DNG. ProCam's writer first: it keeps two more bits of the average and records the
+     * lower noise, so raw converters do not over-smooth. Android's DngCreator otherwise, with the
+     * average rounded to whole sensor values.
+     */
+    private fun saveStackedDng(frames: StillFrames, stack: RawStack, rotation: Int, takenAt: Long, displayName: String): Uri {
+        val chars = frames.physicalCharacteristics ?: frames.characteristics
+        try {
+            val white = chars.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023
+            val scale = (65535 / white.coerceAtLeast(1)).coerceIn(1, 4)
+            val data = DngFromCamera.build(
+                stack.width, stack.height, chars, frames.result, rotation, takenAt,
+                writePixels = { out -> stack.write(out, scale) },
+                sampleScale = scale,
+                frames = stack.meanCount(),
+            )
+            return insert(displayName, MIME_DNG, takenAt) { stream ->
+                BufferedOutputStream(stream, 1 shl 20).let { buffered ->
+                    DngWriter.write(data, buffered)
+                    buffered.flush()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "ProCam's writer failed on the stack, using DngCreator", e)
+        }
+        val pixels = ByteArrayOutputStream(stack.width * stack.height * 2)
+        stack.write(pixels, 1)
+        val buffer = java.nio.ByteBuffer.wrap(pixels.toByteArray())
+        val out = ByteArrayOutputStream(stack.width * stack.height * 2 + 512 * 1024)
+        DngCreator(chars, frames.result).use { dng ->
+            dng.setOrientation(Geometry.exifOrientation(rotation))
+            dng.writeByteBuffer(out, android.util.Size(stack.width, stack.height), buffer, 0)
+        }
+        return insert(displayName, MIME_DNG, takenAt) { stream -> out.writeTo(stream) }
     }
 
     private fun insert(displayName: String, mime: String, takenAt: Long, write: (OutputStream) -> Unit): Uri {

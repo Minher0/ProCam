@@ -14,9 +14,25 @@ import java.util.Locale
 /** Collects what [DngWriter] needs from a RAW_SENSOR frame and its Camera2 metadata. */
 object DngFromCamera {
 
-    fun build(image: Image, chars: CameraCharacteristics, result: CaptureResult, rotation: Int, takenAt: Long): DngData {
-        val width = image.width
-        val height = image.height
+    fun build(image: Image, chars: CameraCharacteristics, result: CaptureResult, rotation: Int, takenAt: Long): DngData =
+        build(image.width, image.height, chars, result, rotation, takenAt, writePixels = { out -> writePixels(image, out) })
+
+    /**
+     * Metadata for a [width] x [height] frame whose samples [writePixels] produces. A stacked frame
+     * passes its [sampleScale] (samples were multiplied to keep the averaging's precision) and how
+     * many frames were averaged ([frames]), which divides the noise.
+     */
+    fun build(
+        width: Int,
+        height: Int,
+        chars: CameraCharacteristics,
+        result: CaptureResult,
+        rotation: Int,
+        takenAt: Long,
+        writePixels: (OutputStream) -> Int,
+        sampleScale: Int = 1,
+        frames: Double = 1.0,
+    ): DngData {
         val cfa = when (chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)) {
             CameraMetadata.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB -> intArrayOf(0, 1, 1, 2)
             CameraMetadata.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG -> intArrayOf(1, 0, 2, 1)
@@ -91,9 +107,14 @@ object DngFromCamera {
         }
 
         val date = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(takenAt))
+        // One (S, O) pair for the whole frame: the mean of the channels, divided by the frames averaged.
+        val noise = noiseModel(result)?.let { m ->
+            doubleArrayOf(m.map { it[0] }.average() / frames, m.map { it[1] }.average() / frames)
+        }
         return DngData(
             width = width, height = height, cfa = cfa,
-            blackLevel = black, whiteLevel = white,
+            blackLevel = DoubleArray(4) { black[it] * sampleScale },
+            whiteLevel = (white * sampleScale).coerceAtMost(65535),
             colorMatrix1 = colorMatrix1, illuminant1 = illuminant1,
             colorMatrix2 = if (pair) cm2 else null, illuminant2 = if (pair) ill2 else null,
             calibration1 = cal1,
@@ -109,8 +130,46 @@ object DngFromCamera {
             fNumber = result.get(CaptureResult.LENS_APERTURE)?.toDouble()?.takeIf { it > 0 && it < 100 },
             focalLength = result.get(CaptureResult.LENS_FOCAL_LENGTH)?.toDouble()?.takeIf { it > 0 && it < 1000 },
             shading = shading,
-            writePixels = { out -> writePixels(image, out) },
+            noiseProfile = noise,
+            description = if (frames > 1.0) "ProCam: %.1f RAW frames averaged".format(Locale.US, frames) else null,
+            writePixels = writePixels,
         )
+    }
+
+    /** Camera2's noise model per CFA position as (S, O) pairs, or null when absent or implausible. */
+    fun noiseModel(result: CaptureResult): Array<DoubleArray>? {
+        val p = result.get(CaptureResult.SENSOR_NOISE_PROFILE) ?: return null
+        if (p.isEmpty()) return null
+        val pairs = Array(4) { i -> p[minOf(i, p.size - 1)].let { doubleArrayOf(it.first, it.second) } }
+        return pairs.takeIf { all -> all.all { it.all { v -> v.isFinite() && v >= 0 } } && all.any { it[0] > 0 || it[1] > 0 } }
+    }
+
+    /** A [RawStack] set up for frames of this camera: its black and white levels and noise model. */
+    fun stackFor(width: Int, height: Int, chars: CameraCharacteristics, result: CaptureResult): RawStack {
+        val white = DngValues.whiteLevel(
+            result.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL),
+            chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL),
+        )
+        val black = DngValues.blackLevel(
+            white,
+            result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)?.map { it.toDouble() }?.toDoubleArray(),
+            chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { p ->
+                DoubleArray(4) { i -> p.getOffsetForIndex(i % 2, i / 2).toDouble() }
+            },
+        )
+        return RawStack(width, height, black, white, noiseModel(result))
+    }
+
+    /** Copies a RAW_SENSOR image's 16-bit samples into [into], dropping row padding. */
+    fun copyRaw(image: Image, into: ShortArray) {
+        val plane = image.planes[0]
+        require(plane.pixelStride == 2) { "Unexpected RAW pixel stride ${plane.pixelStride}" }
+        val buffer = plane.buffer.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val w = image.width
+        for (y in 0 until image.height) {
+            buffer.position(y * plane.rowStride)
+            buffer.asShortBuffer().get(into, y * w, w)
+        }
     }
 
     /** Copies the 16-bit samples row by row, dropping any row padding; returns the largest sample. */

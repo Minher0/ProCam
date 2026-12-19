@@ -41,6 +41,13 @@ class DngData(
     val focalLength: Double? = null,
     /** Lens shading gains, or null. */
     val shading: ShadingMap? = null,
+    /**
+     * Noise model (S, O): variance = S * x + O for a normalised signal x. Raw converters size their
+     * noise reduction from it. Null when the camera gives none.
+     */
+    val noiseProfile: DoubleArray? = null,
+    /** "Stacked N frames" note for the description tag, or null. */
+    val description: String? = null,
     /** Writes height rows of width little-endian 16-bit samples and returns the largest sample. */
     val writePixels: (OutputStream) -> Int,
 )
@@ -120,6 +127,7 @@ object DngWriter {
     private const val RATIONAL = 5
     private const val UNDEFINED = 7
     private const val SRATIONAL = 10
+    private const val DOUBLE = 12
 
     private class Entry(val tag: Int, val type: Int, val count: Int, val data: ByteArray)
 
@@ -194,6 +202,10 @@ object DngWriter {
             val opcodes = gainMapOpcodes(it, d.width, d.height)
             e += Entry(51009, UNDEFINED, opcodes.size, opcodes)
         }
+        d.noiseProfile?.takeIf { p -> p.size == 2 && p.all { it.isFinite() && it >= 0 } && p.any { it > 0 } }?.let { p ->
+            e += Entry(51041, DOUBLE, 2, le(16) { putDouble(p[0]); putDouble(p[1]) })
+        }
+        d.description?.let { e += ascii(270, it) }
         return e.sortedBy { it.tag }
     }
 

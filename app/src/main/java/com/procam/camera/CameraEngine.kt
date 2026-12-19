@@ -34,6 +34,7 @@ import android.util.Size
 import android.view.Surface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -591,6 +592,12 @@ class CameraEngine(context: Context) {
                 VideoSpec.aeFpsRange(video.fps, camInfo.aeFpsRanges.map { it.lower to it.upper })?.let { (lo, hi) ->
                     b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(lo, hi))
                 }
+            } else if (video == null) {
+                // Stills: let auto-exposure lengthen the shutter in dim light before it raises the
+                // ISO (a fixed 30 fps range caps it at 1/30 s and pushes the gain, hence noise).
+                photoAeRange(camInfo.aeFpsRanges.map { it.lower to it.upper })?.let { (lo, hi) ->
+                    b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(lo, hi))
+                }
             }
             if (region != null && camInfo.maxAeRegions > 0) {
                 b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
@@ -783,6 +790,56 @@ class CameraEngine(context: Context) {
         }
     }
 
+    /**
+     * Takes [count] more RAW frames for a stack, each handed to [consume] (off the camera thread)
+     * then closed. Exposure and white balance are locked and focus is held where the reference
+     * frame had it, so every frame matches the first.
+     */
+    suspend fun captureRawFrames(count: Int, reference: CaptureResult, consume: (Image) -> Unit) = withContext(dispatcher) {
+        val s = session ?: return@withContext
+        val dev = device ?: return@withContext
+        val preview = previewSurface ?: return@withContext
+        val raw = rawReader ?: return@withContext
+        val camInfo = info ?: return@withContext
+        val base = paramsFlow.value
+        val focus = reference.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { camInfo.manualFocus }
+        val locked = base.copy(
+            aeAfLocked = true,
+            focusDiopters = base.focusDiopters ?: focus,
+            flash = if (base.flash == FlashMode.TORCH) FlashMode.TORCH else FlashMode.OFF,
+        )
+        // The viewfinder holds the same lock meanwhile, so auto-exposure does not drift.
+        paramsFlow.value = locked
+        try {
+            repeat(count) {
+                val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+                b.addTarget(preview)
+                b.addTarget(raw.surface)
+                apply(b, locked, still = true, raw = true)
+                val pend = PendingStill(wantJpeg = false, wantRaw = true)
+                pending = pend
+                try {
+                    s.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                            pend.fail(IllegalStateException("Capture failed: ${failure.reason}"))
+                        }
+                    }, handler)
+                    val exposureMs = (locked.exposureNs ?: 0L) / 1_000_000L
+                    val image = withTimeout(CAPTURE_TIMEOUT_MS + exposureMs * 2) { pend.raw!!.await() }
+                    try {
+                        withContext(Dispatchers.Default) { consume(image) }
+                    } finally {
+                        image.close()
+                    }
+                } finally {
+                    if (pending === pend) pending = null
+                }
+            }
+        } finally {
+            if (paramsFlow.value === locked) paramsFlow.value = base
+        }
+    }
+
     private suspend fun precapture(s: CameraCaptureSession, dev: CameraDevice, preview: Surface, p: RequestParams) {
         val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         b.addTarget(preview)
@@ -806,6 +863,18 @@ class CameraEngine(context: Context) {
     // endregion
 
     companion object {
+        /**
+         * Auto-exposure range for stills: the widest that still refreshes the viewfinder at up to
+         * 30 fps, with a floor of 10 fps when the camera offers one (1/10 s at most, which optical
+         * stabilisation holds by hand). Null keeps the camera's default.
+         */
+        fun photoAeRange(ranges: List<Pair<Int, Int>>): Pair<Int, Int>? {
+            val top = ranges.filter { it.second in 24..30 }.maxOfOrNull { it.second } ?: return null
+            val candidates = ranges.filter { it.second == top && it.first < it.second }
+            return candidates.filter { it.first >= 10 }.minByOrNull { it.first }
+                ?: candidates.minByOrNull { it.first }
+        }
+
         private const val TAG = "ProCamEngine"
         /** Longest exposure used for viewfinder frames: 1/15 s. */
         const val PREVIEW_MAX_EXPOSURE_NS = 66_666_666L

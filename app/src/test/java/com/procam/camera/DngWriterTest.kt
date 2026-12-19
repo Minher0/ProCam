@@ -136,4 +136,60 @@ class DngWriterTest {
         File("build/test-dng").mkdirs()
         File("build/test-dng/white_fixed.dng").writeBytes(bytes)
     }
+
+    /**
+     * A stacked frame as ProCam writes it: samples, black and white levels four times the sensor's
+     * (the average keeps two more bits), the noise profile, and a description. Written to
+     * build/test-dng/stacked.dng for external checks (exiftool, LibRaw).
+     */
+    @Test fun writesAStackedFrame() {
+        val base = sample()
+        val stacked = DngData(
+            width = base.width, height = base.height, cfa = base.cfa,
+            blackLevel = DoubleArray(4) { 64.0 * 4 }, whiteLevel = 1023 * 4,
+            colorMatrix1 = base.colorMatrix1, illuminant1 = base.illuminant1,
+            asShotNeutral = base.asShotNeutral, orientation = 6,
+            make = base.make, model = base.model, software = base.software, dateTime = base.dateTime,
+            iso = 800, exposureSeconds = 1.0 / 30, fNumber = 1.65, focalLength = 6.14,
+            noiseProfile = doubleArrayOf(2.1e-5 / 4, 3.0e-7 / 4),
+            description = "ProCam: 4.0 RAW frames averaged",
+            writePixels = { out ->
+                // The sample frame, scaled by 4 as a stack writes it.
+                val bytes = ByteArrayOutputStream()
+                base.writePixels(bytes)
+                val src = ByteBuffer.wrap(bytes.toByteArray()).order(ByteOrder.LITTLE_ENDIAN)
+                val row = ByteBuffer.allocate(base.width * 2).order(ByteOrder.LITTLE_ENDIAN)
+                var max = 0
+                for (y in 0 until base.height) {
+                    row.clear()
+                    for (x in 0 until base.width) {
+                        val v = (src.short.toInt() and 0xFFFF) * 4
+                        if (v > max) max = v
+                        row.putShort(v.toShort())
+                    }
+                    out.write(row.array())
+                }
+                max
+            },
+        )
+        val out = ByteArrayOutputStream()
+        DngWriter.write(stacked, out)
+        val bytes = out.toByteArray()
+        File("build/test-dng").mkdirs()
+        File("build/test-dng/stacked.dng").writeBytes(bytes)
+        // NoiseProfile (51041) is present as two doubles, and the white level kept at 4092.
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val ifd = buf.getInt(4)
+        val n = buf.getShort(ifd).toInt()
+        val tags = (0 until n).associate { k ->
+            val e = ifd + 2 + k * 12
+            (buf.getShort(e).toInt() and 0xFFFF) to e
+        }
+        val noise = tags[51041] ?: error("no NoiseProfile")
+        assertEquals(12, buf.getShort(noise + 2).toInt())
+        assertEquals(2, buf.getInt(noise + 4))
+        val at = buf.getInt(noise + 8)
+        assertEquals(2.1e-5 / 4, buf.getDouble(at), 1e-12)
+        assertEquals(4092, buf.getInt(tags[50717]!! + 8))
+    }
 }

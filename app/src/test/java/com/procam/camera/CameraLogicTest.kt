@@ -332,6 +332,20 @@ class VideoTest {
     }
 }
 
+class PhotoExposureRangeTest {
+    @Test fun stillsGetTheWidestRangeDownToTenFps() {
+        // This Redmi's back camera.
+        val back = listOf(1 to 5, 5 to 5, 10 to 10, 14 to 14, 15 to 15, 12 to 24, 24 to 24, 7 to 30, 14 to 30, 30 to 30)
+        assertEquals(14 to 30, CameraEngine.photoAeRange(back))
+        // Its front camera.
+        assertEquals(10 to 30, CameraEngine.photoAeRange(listOf(10 to 10, 15 to 15, 12 to 24, 24 to 24, 10 to 30, 30 to 30)))
+        // Only fixed ranges: keep the camera's default.
+        assertEquals(null, CameraEngine.photoAeRange(listOf(30 to 30)))
+        // Nothing at 10 or more: the lowest floor offered.
+        assertEquals(7 to 30, CameraEngine.photoAeRange(listOf(7 to 30, 30 to 30)))
+    }
+}
+
 class FocusPeakingTest {
     private fun grey(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
     private val w = 16
