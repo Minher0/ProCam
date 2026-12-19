@@ -26,11 +26,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,21 +41,16 @@ import com.procam.R
 import com.procam.ui.theme.ProColors
 import com.procam.ui.theme.ProShapes
 import com.procam.ui.theme.ProType
-import kotlinx.coroutines.launch
 
 /**
  * Full-screen report of what the phone declares about its cameras and what it really applies,
- * selectable, with Copy and Share so it can be sent as text. [onFullResTest] runs the
- * experimental full-resolution test, whose result is added at the end of the report.
+ * selectable, with Copy and Share so it can be sent as text.
  */
 @Composable
-fun CameraReportDialog(report: String, onDismiss: () -> Unit, onFullResTest: (suspend () -> String)? = null) {
+fun CameraReportDialog(report: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val shareTitle = stringResource(R.string.action_share)
-    var text by remember(report) { mutableStateOf(report) }
-    var testing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val vertical = rememberScrollState()
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
@@ -88,27 +78,12 @@ fun CameraReportDialog(report: String, onDismiss: () -> Unit, onFullResTest: (su
                     .padding(horizontal = 12.dp)
                     .clip(ProShapes.Card)
                     .background(ProColors.Sheet)
-                    .verticalScroll(vertical)
+                    .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState())
                     .padding(12.dp),
             ) {
                 SelectionContainer {
-                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = ProColors.Label)
-                }
-            }
-            if (onFullResTest != null) {
-                ReportButton(
-                    stringResource(if (testing) R.string.report_fullres_running else R.string.report_fullres_test),
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
-                    enabled = !testing,
-                ) {
-                    testing = true
-                    scope.launch {
-                        val result = runCatching { onFullResTest() }.getOrElse { "Test interrompu : ${it.message}" }
-                        text = text.trimEnd() + "\n\n" + result
-                        testing = false
-                        vertical.animateScrollTo(vertical.maxValue)
-                    }
+                    Text(report, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = ProColors.Label)
                 }
             }
             Row(
@@ -117,11 +92,11 @@ fun CameraReportDialog(report: String, onDismiss: () -> Unit, onFullResTest: (su
             ) {
                 ReportButton(stringResource(R.string.action_copy), Modifier.weight(1f)) {
                     context.getSystemService(ClipboardManager::class.java)
-                        ?.setPrimaryClip(ClipData.newPlainText("ProCam", text))
+                        ?.setPrimaryClip(ClipData.newPlainText("ProCam", report))
                     Toast.makeText(context, R.string.msg_copied, Toast.LENGTH_SHORT).show()
                 }
                 ReportButton(stringResource(R.string.action_share), Modifier.weight(1f), primary = true) {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
                     context.startActivity(Intent.createChooser(send, shareTitle))
                 }
             }

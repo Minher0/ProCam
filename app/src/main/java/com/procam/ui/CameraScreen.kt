@@ -369,7 +369,7 @@ fun CameraScreenContent(
                 onAllow = { onUpdate(UpdateAction.Allow) },
             )
         }
-        report?.let { CameraReportDialog(it, onDismiss = { report = null }, onFullResTest = actions::fullResTest) }
+        report?.let { CameraReportDialog(it, onDismiss = { report = null }) }
     }
 }
 
