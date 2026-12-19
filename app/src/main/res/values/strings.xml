@@ -167,6 +167,8 @@
     <string name="settings_diagnostics">Diagnostics</string>
     <string name="settings_report">Camera Capabilities</string>
     <string name="settings_report_detail">What this phone declares to apps: sizes, frame rates, stabilization. ProCam builds its menus from it.</string>
+    <string name="report_fullres_test">Test full sensor resolution (experimental)</string>
+    <string name="report_fullres_running">Testing, about 30 s…</string>
     <string name="action_copy">Copy</string>
     <string name="msg_copied">Copied</string>
     <string name="video_slow_motion">Slow motion</string>

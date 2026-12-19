@@ -35,6 +35,8 @@ object CameraReport {
             camera(id, c)
         }
         appendLine()
+        hiddenCameras(manager, ids)
+        appendLine()
         appendLine("== Encodeurs vidéo ==")
         VideoCodec.entries.forEach { codec ->
             val list = EncoderSupport.describe(codec)
@@ -95,6 +97,16 @@ object CameraReport {
                 max.getOutputSizes(ImageFormat.RAW_SENSOR)?.takeIf { it.isNotEmpty() }?.let { appendLine("RAW pleine résolution (mode max) : ${sizes(it)}") }
             }
         }
+        map.getOutputSizes(ImageFormat.RAW10)?.takeIf { it.isNotEmpty() }?.let { appendLine("RAW10 : ${sizes(it)}") }
+        if (Build.VERSION.SDK_INT >= 31) {
+            c.get(CameraCharacteristics.SENSOR_INFO_BINNING_FACTOR)?.let { appendLine("Regroupement de pixels déclaré : ${it.width} × ${it.height}") }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            c.get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES)?.takeIf { it.isNotEmpty() }?.let { cases ->
+                appendLine("Cas d'usage de flux : ${cases.joinToString(", ") { "0x" + it.toString(16) }}")
+            }
+        }
+        vendorKeys(c)
         appendLine("Viseur : ${sizes(map.getOutputSizes(SurfaceTexture::class.java)?.filter { it.width <= 1920 }?.toTypedArray())}")
         val rec = map.getOutputSizes(MediaRecorder::class.java).orEmpty().sortedByDescending { it.width.toLong() * it.height }
         appendLine("Vidéo (taille ≤ cadence max du capteur) :")
@@ -122,6 +134,96 @@ object CameraReport {
                 " · flash : ${if (c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) "oui" else "non"}",
         )
     }
+
+    /**
+     * Camera IDs the phone does not list. Some brands keep their extra lenses (ultra-wide, macro,
+     * telephoto) out of the list for apps they have not approved; asking for an ID directly shows
+     * whether it is only unlisted or refused outright.
+     */
+    private fun StringBuilder.hiddenCameras(manager: CameraManager, listed: List<String>) {
+        appendLine("== Caméras non listées (essai des numéros 0 à $HIDDEN_ID_MAX) ==")
+        val refused = mutableListOf<String>()
+        for (n in 0..HIDDEN_ID_MAX) {
+            val id = n.toString()
+            if (id in listed) continue
+            val result = runCatching { manager.getCameraCharacteristics(id) }
+            val c = result.getOrNull()
+            if (c == null) {
+                refused += id
+                continue
+            }
+            val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+                CameraMetadata.LENS_FACING_BACK -> "arrière"
+                CameraMetadata.LENS_FACING_FRONT -> "avant"
+                else -> "externe"
+            }
+            val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+            val pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            val raw = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.RAW_SENSOR)
+                ?.maxByOrNull { it.width.toLong() * it.height }
+            appendLine(
+                "Caméra $id accessible : $facing" +
+                    (focal?.let { " · %.2f mm".format(Locale.US, it) } ?: "") +
+                    (pixels?.let { " · capteur ${it.width} × ${it.height} (${mp(it)})" } ?: "") +
+                    (raw?.let { " · RAW ${it.width} × ${it.height}" } ?: " · pas de RAW"),
+            )
+        }
+        appendLine(if (refused.isEmpty()) "Aucun numéro refusé" else "Refusées ou absentes : ${refused.joinToString(", ")}")
+    }
+
+    /**
+     * Brand-specific settings (vendor tags) whose names point at full-resolution capture, sensor
+     * modes or pixel binning, with the values the camera declares for them.
+     */
+    private fun StringBuilder.vendorKeys(c: CameraCharacteristics) {
+        val chars = c.keys.filter { isVendor(it.name) }
+        val requests = c.availableCaptureRequestKeys.filter { isVendor(it.name) }
+        val results = c.availableCaptureResultKeys.filter { isVendor(it.name) }
+        val session = c.availableSessionKeys.filter { isVendor(it.name) }
+        appendLine(
+            "Réglages propres à la marque : ${chars.size} caractéristiques, ${requests.size} réglages de prise, " +
+                "${results.size} résultats, ${session.size} réglages de session",
+        )
+        chars.filter { relevant(it.name) }.sortedBy { it.name }.forEach { key ->
+            appendLine("  [carac.] ${key.name} = ${value(runCatching { c.get(key) }.getOrNull())}")
+        }
+        requests.filter { relevant(it.name) }.sortedBy { it.name }.forEach { appendLine("  [prise] ${it.name}") }
+        session.filter { relevant(it.name) }.sortedBy { it.name }.forEach { appendLine("  [session] ${it.name}") }
+        results.filter { relevant(it.name) }.sortedBy { it.name }.forEach { appendLine("  [résultat] ${it.name}") }
+    }
+
+    fun isVendor(name: String) = !name.startsWith("android.")
+
+    /** Names worth listing: full resolution, remosaic, sensor modes, binning, stream use cases. */
+    fun relevant(name: String): Boolean {
+        val n = name.lowercase(Locale.US)
+        return RELEVANT_WORDS.any { it in n }
+    }
+
+    /** A characteristic's value as short text: arrays are shown in full up to a limit. */
+    fun value(v: Any?): String {
+        fun <T> list(items: List<T>): String =
+            items.take(VALUE_ITEMS).joinToString(", ", "[", if (items.size > VALUE_ITEMS) ", … (${items.size})]" else "]")
+        return when (v) {
+            null -> "-"
+            is IntArray -> list(v.toList())
+            is LongArray -> list(v.toList())
+            is FloatArray -> list(v.toList())
+            is DoubleArray -> list(v.toList())
+            is ByteArray -> list(v.toList())
+            is BooleanArray -> list(v.toList())
+            is Array<*> -> list(v.toList())
+            else -> v.toString()
+        }
+    }
+
+    private const val HIDDEN_ID_MAX = 15
+    private const val VALUE_ITEMS = 48
+    private val RELEVANT_WORDS = listOf(
+        "remosaic", "quad", "qcfa", "cfa", "sensor_meta", "sensormode", "sensor_mode", "full_size", "fullsize",
+        "highres", "high_res", "hires", "superres", "super_res", "resolution", "binning", "pixel", "usecase",
+        "use_case", "sessionmode", "session_mode", "opmode", "op_mode", "operation", "200m", "108m", "50m",
+    )
 
     private fun mp(s: Size) = "%.1f MP".format(Locale.US, s.width.toLong() * s.height / 1e6)
 

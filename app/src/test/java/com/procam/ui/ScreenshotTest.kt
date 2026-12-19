@@ -167,6 +167,7 @@ class ScreenshotTest {
         override fun updateSettings(transform: (AppSettings) -> AppSettings) = Unit
         override fun notify(text: Int) = Unit
         override fun cameraReport() = ""
+        override suspend fun fullResTest() = ""
     }
 
     private fun baseState(mode: CaptureMode, format: CaptureFormat) = CameraUiState(
