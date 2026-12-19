@@ -44,6 +44,17 @@ class FullResProbeTest {
     }
 
     @Test
+    fun measuresTheWrittenPartOfTheBuffer() {
+        // A 4080 x 3060 RAW10 frame (5100-byte rows) written into a 16320 x 12240 buffer.
+        val stride = 20400
+        val read = { _: Int, y: Int -> if (y < 765) 200 else 0 }
+        assertEquals(
+            "lignes remplies : 765 sur 12240 (15,6 Mo de données sur 249,7 Mo)",
+            FullResProbe.RawStats.filledLine(16320, 12240, stride, read),
+        )
+    }
+
+    @Test
     fun picksBrandSettingsWorthListing() {
         assertTrue(CameraReport.relevant("xiaomi.remosaic.enabled"))
         assertTrue(CameraReport.relevant("org.codeaurora.qcamera3.sensor_meta_data.current_mode"))

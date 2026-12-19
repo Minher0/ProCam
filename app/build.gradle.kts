@@ -12,8 +12,8 @@ android {
         applicationId = "com.procam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.10.0"
+        versionCode = 20
+        versionName = "1.10.1"
         // Where the in-app updater looks for new releases (public GitHub repository).
         buildConfigField("String", "UPDATE_REPO", "\"Minher0/ProCam\"")
     }
