@@ -50,7 +50,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -480,13 +479,21 @@ fun Viewfinder(
 @Composable
 fun NightPill(p: NightProgress) {
     val motion = LocalMotion.current
+    // The bar fills twice: with the frames taken (hold still), then with the frames merged.
     val fraction by animateFloatAsState(
-        if (p.merging) 1f else p.taken.toFloat() / p.total.coerceAtLeast(1),
+        when {
+            p.saving -> 1f
+            p.merging -> p.merged.toFloat() / p.total.coerceAtLeast(1)
+            else -> p.taken.toFloat() / p.total.coerceAtLeast(1)
+        },
         motion.defaultSpatial(),
         label = "nightProgress",
     )
-    val text = if (p.merging) pluralStringResource(R.plurals.night_merging, p.total, p.total)
-    else stringResource(R.string.night_hold, p.taken, p.total)
+    val text = when {
+        p.saving -> stringResource(R.string.night_saving)
+        p.merging -> stringResource(R.string.night_merging_progress, p.merged, p.total)
+        else -> stringResource(R.string.night_hold, p.taken, p.total)
+    }
     Column(
         Modifier
             .background(ProColors.Black.copy(alpha = 0.7f), ProShapes.Card)

@@ -925,10 +925,10 @@ class CameraEngine(context: Context) {
 
     /**
      * Night: a burst of [NightPlan] exposures (focus and white balance held), each frame aligned
-     * and merged as it arrives, RAW and YUV separately. [onProgress] gets the frames taken so
-     * far, then [NightPlan.frames] once the burst is over and the merge finishes.
+     * and merged as it arrives, RAW and YUV separately. [onProgress] gets the frames taken and
+     * merged so far. Only waiting for a frame is timed out, never the merge.
      */
-    suspend fun captureNight(onProgress: (taken: Int, total: Int) -> Unit): NightShot = withContext(dispatcher) {
+    suspend fun captureNight(onProgress: (taken: Int, merged: Int, total: Int) -> Unit): NightShot = withContext(dispatcher) {
         if (!night || videoSpec != null) throw IllegalStateException("Not in night mode")
         val s = session ?: throw IllegalStateException("Camera not ready")
         val dev = device ?: throw IllegalStateException("Camera not ready")
@@ -968,14 +968,15 @@ class CameraEngine(context: Context) {
         val frames = kotlinx.coroutines.channels.Channel<Image>(capacity = NIGHT_BUFFERS * 2)
         nightSink = frames
         val first = CompletableDeferred<TotalCaptureResult>()
-        var taken = 0
+        // Written from the camera thread (frames taken) and the merge (frames merged).
+        val taken = java.util.concurrent.atomic.AtomicInteger(0)
+        val mergedFrames = java.util.concurrent.atomic.AtomicInteger(0)
         try {
             s.stopRepeating()
             s.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                     first.complete(result)
-                    taken++
-                    onProgress(taken, plan.frames)
+                    onProgress(taken.incrementAndGet(), mergedFrames.get(), plan.frames)
                 }
 
                 override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
@@ -984,41 +985,44 @@ class CameraEngine(context: Context) {
             }, handler)
 
             val white = chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023
-            val timeout = plan.frames * (plan.exposureNs / 1_000_000L + 1500L) + 15_000L
-            val shot = withTimeout(timeout) {
-                withContext(Dispatchers.Default) {
-                    val rawMerge = raw?.let { BayerNightMerge(it.width, it.height, white) }
-                    val yuvMerge = yuv?.let { YuvNightMerge(it.width, it.height) }
-                    var reference: Image? = null
-                    try {
-                        val samples = raw?.let { ShortArray(it.width * it.height) }
-                        val luma = yuv?.let { ByteArray(it.width * it.height) }
-                        val cb = yuv?.let { ByteArray(it.width * it.height / 4) }
-                        val cr = yuv?.let { ByteArray(it.width * it.height / 4) }
-                        var rawCount = 0
-                        var yuvCount = 0
-                        while ((rawMerge != null && rawCount < plan.frames) || (yuvMerge != null && yuvCount < plan.frames)) {
-                            val image = frames.receive()
-                            if (image.format == ImageFormat.RAW_SENSOR && rawMerge != null && samples != null) {
-                                NightFrames.copyRaw(image, samples)
-                                if (rawCount == 0) reference = image else image.close()
-                                rawMerge.add(samples)
-                                rawCount++
-                            } else if (image.format == ImageFormat.YUV_420_888 && yuvMerge != null && luma != null) {
-                                NightFrames.copyYuv(image, luma, cb!!, cr!!)
-                                image.close()
-                                yuvMerge.add(luma, cb, cr)
-                                yuvCount++
-                            } else {
-                                image.close()
-                            }
+            // The next frame is due within its exposure; a camera that stops sending them fails
+            // the shot instead of leaving it hanging.
+            val frameWaitMs = plan.exposureNs / 1_000_000L + NIGHT_FRAME_WAIT_MS
+            val shot = withContext(Dispatchers.Default) {
+                val rawMerge = raw?.let { BayerNightMerge(it.width, it.height, white) }
+                val yuvMerge = yuv?.let { YuvNightMerge(it.width, it.height) }
+                var reference: Image? = null
+                try {
+                    val samples = raw?.let { ShortArray(it.width * it.height) }
+                    val luma = yuv?.let { ByteArray(it.width * it.height) }
+                    val cb = yuv?.let { ByteArray(it.width * it.height / 4) }
+                    val cr = yuv?.let { ByteArray(it.width * it.height / 4) }
+                    var rawCount = 0
+                    var yuvCount = 0
+                    while ((rawMerge != null && rawCount < plan.frames) || (yuvMerge != null && yuvCount < plan.frames)) {
+                        val image = withTimeoutOrNull(frameWaitMs) { frames.receive() }
+                            ?: throw IllegalStateException("Night burst: no frame from the camera after $frameWaitMs ms")
+                        if (image.format == ImageFormat.RAW_SENSOR && rawMerge != null && samples != null) {
+                            NightFrames.copyRaw(image, samples)
+                            if (rawCount == 0) reference = image else image.close()
+                            rawMerge.add(samples)
+                            rawCount++
+                        } else if (image.format == ImageFormat.YUV_420_888 && yuvMerge != null && luma != null) {
+                            NightFrames.copyYuv(image, luma, cb!!, cr!!)
+                            image.close()
+                            yuvMerge.add(luma, cb, cr)
+                            yuvCount++
+                        } else {
+                            image.close()
                         }
-                    } catch (e: Throwable) {
-                        runCatching { reference?.close() }
-                        throw e
+                        val done = minOf(if (rawMerge != null) rawCount else Int.MAX_VALUE, if (yuvMerge != null) yuvCount else Int.MAX_VALUE)
+                        if (mergedFrames.getAndSet(done) != done) onProgress(taken.get(), done, plan.frames)
                     }
-                    Triple(rawMerge, yuvMerge, reference)
+                } catch (e: Throwable) {
+                    runCatching { reference?.close() }
+                    throw e
                 }
+                Triple(rawMerge, yuvMerge, reference)
             }
             val result = first.await()
             val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
@@ -1071,6 +1075,8 @@ class CameraEngine(context: Context) {
     companion object {
         /** Image buffers per night stream: frames wait in them while earlier ones are merged. */
         private const val NIGHT_BUFFERS = 4
+        /** Beyond a frame's exposure, how long a night burst waits for it. */
+        private const val NIGHT_FRAME_WAIT_MS = 5_000L
         /** Marks the requests whose frames are recorded. */
         private const val RECORDING_TAG = "procam.recording"
         /**

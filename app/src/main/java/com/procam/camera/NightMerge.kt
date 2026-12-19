@@ -64,11 +64,18 @@ object NightAlign {
 
     class Result(val motion: FrameMotion, val weights: FloatArray, val tilesX: Int, val tilesY: Int)
 
+    /**
+     * Works on both images halved once more (a quarter of the pixels: the fit stays far below a
+     * pixel of the proxy) and returns the motion in proxy pixels. The rotation centre maps onto
+     * the proxy's, so only the shift doubles.
+     */
     fun align(reference: Proxy, frame: Proxy): Result {
-        val global = globalShift(reference, frame)
-        val motion = refine(reference, frame, fitMotion(reference, frame, global))
-        val (weights, tx, ty) = tileWeights(reference, frame, motion)
-        return Result(motion, weights, tx, ty)
+        val r = reference.half()
+        val f = frame.half()
+        val global = globalShift(r, f)
+        val m = refine(r, f, fitMotion(r, f, global))
+        val (weights, tx, ty) = tileWeights(r, f, m, TILE / 2)
+        return Result(FrameMotion(2 * m.dx, 2 * m.dy, m.angle), weights, tx, ty)
     }
 
     // region global shift
@@ -306,20 +313,20 @@ object NightAlign {
 
     // region weights
 
-    private fun tileWeights(ref: Proxy, frame: Proxy, motion: FrameMotion): Triple<FloatArray, Int, Int> {
-        val tx = (ref.width + TILE - 1) / TILE
-        val ty = (ref.height + TILE - 1) / TILE
+    private fun tileWeights(ref: Proxy, frame: Proxy, motion: FrameMotion, tile: Int): Triple<FloatArray, Int, Int> {
+        val tx = (ref.width + tile - 1) / tile
+        val ty = (ref.height + tile - 1) / tile
         val diff = FloatArray(tx * ty) { Float.NaN }
         val level = FloatArray(tx * ty)
         val cx = (ref.width - 1) / 2.0
         val cy = (ref.height - 1) / 2.0
         val c = cos(motion.angle)
         val s = sin(motion.angle)
-        for (j in 0 until ty) for (i in 0 until tx) {
+        parallelRows(ty) { j -> for (i in 0 until tx) {
             var sum = 0.0
             var mean = 0.0
             var n = 0
-            for (y in j * TILE until minOf((j + 1) * TILE, ref.height)) for (x in i * TILE until minOf((i + 1) * TILE, ref.width)) {
+            for (y in j * tile until minOf((j + 1) * tile, ref.height)) for (x in i * tile until minOf((i + 1) * tile, ref.width)) {
                 val sx = c * (x - cx) - s * (y - cy) + cx + motion.dx
                 val sy = s * (x - cx) + c * (y - cy) + cy + motion.dy
                 val v = frame.sample(sx, sy)
@@ -329,11 +336,11 @@ object NightAlign {
                 mean += r
                 n++
             }
-            if (n >= TILE * TILE / 2) {
+            if (n >= tile * tile / 2) {
                 diff[j * tx + i] = (sum / n).toFloat()
                 level[j * tx + i] = (mean / n).toFloat()
             }
-        }
+        } }
         val expected = expectedDiff(diff, level)
         val weights = FloatArray(tx * ty) { k ->
             val d = diff[k]
@@ -395,6 +402,27 @@ internal fun tileWeightAt(r: NightAlign.Result, px: Double, py: Double): Float {
     return top + (bottom - top) * fy
 }
 
+/**
+ * The frame's weight at every proxy column of proxy row [py] (bilinear between tile centres, as
+ * [tileWeightAt]), into [out]: the tile rows are blended once for the row, then across it.
+ */
+internal fun rowWeights(r: NightAlign.Result, py: Int, out: FloatArray) {
+    val tile = NightAlign.TILE
+    val gy = (py.toDouble() / tile - 0.5 + 0.5 / tile).coerceIn(0.0, (r.tilesY - 1).toDouble())
+    val y0 = floor(gy).toInt().coerceAtMost(maxOf(0, r.tilesY - 2))
+    val y1 = minOf(y0 + 1, r.tilesY - 1)
+    val fy = (gy - y0).toFloat().coerceIn(0f, 1f)
+    val w = r.weights
+    val column = FloatArray(r.tilesX) { i -> w[y0 * r.tilesX + i] + (w[y1 * r.tilesX + i] - w[y0 * r.tilesX + i]) * fy }
+    for (x in out.indices) {
+        val gx = (x.toDouble() / tile - 0.5 + 0.5 / tile).coerceIn(0.0, (r.tilesX - 1).toDouble())
+        val x0 = floor(gx).toInt().coerceAtMost(maxOf(0, r.tilesX - 2))
+        val x1 = minOf(x0 + 1, r.tilesX - 1)
+        val fx = (gx - x0).toFloat()
+        out[x] = column[x0] + (column[x1] - column[x0]) * fx
+    }
+}
+
 /** Runs [body] for rows 0 until [rows], split across the processor's cores. */
 internal fun parallelRows(rows: Int, body: (Int) -> Unit) {
     val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
@@ -424,8 +452,11 @@ internal fun parallelRows(rows: Int, body: (Int) -> Unit) {
 class BayerNightMerge(val width: Int, val height: Int, white: Int) {
     val scale: Int = (65535 / white.coerceAtLeast(1)).coerceIn(1, 16)
     private val mean = ShortArray(width * height)
-    /** Sum of weights, in 1/256: the reference counts 256. */
-    private val weight = ShortArray(width * height)
+    /**
+     * Sum of weights per 2 x 2 Bayer tile, in 1/256 (the reference counts 256): the four colours
+     * of a tile always get the same weight, so they share it.
+     */
+    private val weight = ShortArray((width / 2) * (height / 2))
     private lateinit var reference: Proxy
 
     var frames = 0
@@ -445,10 +476,8 @@ class BayerNightMerge(val width: Int, val height: Int, white: Int) {
         val proxy = proxyOf(frame)
         if (frames == 0) {
             reference = proxy
-            for (i in 0 until width * height) {
-                mean[i] = ((frame[i].toInt() and 0xFFFF) * scale).coerceAtMost(65535).toShort()
-                weight[i] = 256
-            }
+            for (i in 0 until width * height) mean[i] = ((frame[i].toInt() and 0xFFFF) * scale).coerceAtMost(65535).toShort()
+            weight.fill(256)
             frames = 1
             return
         }
@@ -462,16 +491,26 @@ class BayerNightMerge(val width: Int, val height: Int, white: Int) {
         val pw = width / 2
         val ph = height / 2
         parallelRows(ph) { qy ->
+            val weights = FloatArray(pw)
+            rowWeights(a, qy, weights)
+            // Along the row the source moves by (c, s) per column.
+            var sx = c * (0 - cx) - s * (qy - cy) + cx + m.dx
+            var sy = s * (0 - cx) + c * (qy - cy) + cy + m.dy
             for (qx in 0 until pw) {
-                val w = tileWeightAt(a, qx.toDouble(), qy.toDouble())
-                if (w <= 0.004f) continue
-                val sx = c * (qx - cx) - s * (qy - cy) + cx + m.dx
-                val sy = s * (qx - cx) + c * (qy - cy) + cy + m.dy
-                if (sx < 0 || sy < 0 || sx > pw - 1 || sy > ph - 1) continue
-                val x0 = sx.toInt().coerceAtMost(pw - 2)
-                val y0 = sy.toInt().coerceAtMost(ph - 2)
-                val fx = (sx - x0).toFloat()
-                val fy = (sy - y0).toFloat()
+                val w = weights[qx]
+                val x = sx
+                val y = sy
+                sx += c
+                sy += s
+                if (w <= 0.004f || x < 0 || y < 0 || x > pw - 1 || y > ph - 1) continue
+                val x0 = x.toInt().coerceAtMost(pw - 2)
+                val y0 = y.toInt().coerceAtMost(ph - 2)
+                val fx = (x - x0).toFloat()
+                val fy = (y - y0).toFloat()
+                val t = qy * pw + qx
+                val total = (weight[t].toInt() and 0xFFFF) / 256f
+                val f = w / (total + w)
+                weight[t] = ((total + w) * 256f).toInt().coerceAtMost(65535).toShort()
                 for (p in 0 until 4) {
                     val ox = p and 1
                     val oy = p shr 1
@@ -482,7 +521,9 @@ class BayerNightMerge(val width: Int, val height: Int, white: Int) {
                     val v11 = frame[i00 + 2 * width + 2].toInt() and 0xFFFF
                     val top = v00 + (v10 - v00) * fx
                     val bottom = v01 + (v11 - v01) * fx
-                    fold(mean, weight, (2 * qy + oy) * width + 2 * qx + ox, (top + (bottom - top) * fy) * scale, w)
+                    val i = (2 * qy + oy) * width + 2 * qx + ox
+                    val m0 = (mean[i].toInt() and 0xFFFF).toFloat()
+                    mean[i] = (m0 + ((top + (bottom - top) * fy) * scale - m0) * f).toInt().coerceIn(0, 65535).toShort()
                 }
             }
         }
@@ -523,13 +564,14 @@ private fun fold(values: ShortArray, weights: ShortArray, i: Int, v: Float, w: F
  */
 class YuvNightMerge(val width: Int, val height: Int) {
     private val y = ShortArray(width * height)
-    private val yWeight = ShortArray(width * height)
     private val cw = width / 2
     private val ch = height / 2
+    /** Luma weights per 2 x 2 block, which all get the same weight. */
+    private val yWeight = ShortArray(cw * ch)
     private val u = ShortArray(cw * ch)
     private val v = ShortArray(cw * ch)
-    private val uWeight = ShortArray(cw * ch)
-    private val vWeight = ShortArray(cw * ch)
+    /** Shared by U and V, which always get the same weight. */
+    private val uvWeight = ShortArray(cw * ch)
     private lateinit var reference: Proxy
 
     var frames = 0
@@ -549,12 +591,12 @@ class YuvNightMerge(val width: Int, val height: Int) {
         }
         if (frames == 0) {
             reference = proxy
-            for (k in 0 until width * height) { y[k] = ((luma[k].toInt() and 0xFF) * SCALE).toShort(); yWeight[k] = 256 }
+            for (k in 0 until width * height) y[k] = ((luma[k].toInt() and 0xFF) * SCALE).toShort()
+            yWeight.fill(256)
             for (k in 0 until cw * ch) {
                 u[k] = ((cb[k].toInt() and 0xFF) * SCALE).toShort()
                 v[k] = ((cr[k].toInt() and 0xFF) * SCALE).toShort()
-                uWeight[k] = 256
-                vWeight[k] = 256
+                uvWeight[k] = 256
             }
             frames = 1
             return
@@ -566,27 +608,57 @@ class YuvNightMerge(val width: Int, val height: Int) {
         val cx = (cw - 1) / 2.0
         val cy = (ch - 1) / 2.0
         // Luma at full resolution: the motion's shift doubles, its rotation centre too.
-        parallelRows(height) { j ->
-            for (i in 0 until width) {
-                val w = tileWeightAt(a, i / 2.0, j / 2.0)
+        // Luma by 2 x 2 blocks: one weight for the block, four samples moved with the motion.
+        parallelRows(ch) { j ->
+            val weights = FloatArray(cw)
+            rowWeights(a, j, weights)
+            for (i in 0 until cw) {
+                val w = weights[i]
                 if (w <= 0.004f) continue
-                val sx = c * (i - 2 * cx) - s * (j - 2 * cy) + 2 * cx + 2 * m.dx
-                val sy = s * (i - 2 * cx) + c * (j - 2 * cy) + 2 * cy + 2 * m.dy
-                val value = bilinear(luma, width, height, sx, sy)
-                if (!value.isNaN()) fold(y, yWeight, j * width + i, value * SCALE, w)
+                val k = j * cw + i
+                var f = -1f
+                for (dy in 0..1) for (dx in 0..1) {
+                    val px = 2 * i + dx
+                    val py = 2 * j + dy
+                    val sx = c * (px - 2 * cx) - s * (py - 2 * cy) + 2 * cx + 2 * m.dx
+                    val sy = s * (px - 2 * cx) + c * (py - 2 * cy) + 2 * cy + 2 * m.dy
+                    val value = bilinear(luma, width, height, sx, sy)
+                    if (value.isNaN()) continue
+                    if (f < 0f) {
+                        val total = (yWeight[k].toInt() and 0xFFFF) / 256f
+                        f = w / (total + w)
+                        yWeight[k] = ((total + w) * 256f).toInt().coerceAtMost(65535).toShort()
+                    }
+                    val idx = py * width + px
+                    val m0 = (y[idx].toInt() and 0xFFFF).toFloat()
+                    val next = (m0 + (value * SCALE - m0) * f).toInt()
+                    y[idx] = (if (next < 0) 0 else if (next > 65535) 65535 else next).toShort()
+                }
             }
         }
         parallelRows(ch) { j ->
+            val weights = FloatArray(cw)
+            rowWeights(a, j, weights)
+            var sx = c * (0 - cx) - s * (j - cy) + cx + m.dx
+            var sy = s * (0 - cx) + c * (j - cy) + cy + m.dy
             for (i in 0 until cw) {
-                val w = tileWeightAt(a, i.toDouble(), j.toDouble())
+                val w = weights[i]
+                val x = sx
+                val y = sy
+                sx += c
+                sy += s
                 if (w <= 0.004f) continue
-                val sx = c * (i - cx) - s * (j - cy) + cx + m.dx
-                val sy = s * (i - cx) + c * (j - cy) + cy + m.dy
-                val bu = bilinear(cb, cw, ch, sx, sy)
-                val bv = bilinear(cr, cw, ch, sx, sy)
+                val bu = bilinear(cb, cw, ch, x, y)
+                val bv = bilinear(cr, cw, ch, x, y)
                 if (bu.isNaN() || bv.isNaN()) continue
-                fold(u, uWeight, j * cw + i, bu * SCALE, w)
-                fold(v, vWeight, j * cw + i, bv * SCALE, w)
+                val k = j * cw + i
+                val total = (uvWeight[k].toInt() and 0xFFFF) / 256f
+                val f = w / (total + w)
+                uvWeight[k] = ((total + w) * 256f).toInt().coerceAtMost(65535).toShort()
+                val mu = (u[k].toInt() and 0xFFFF).toFloat()
+                val mv = (v[k].toInt() and 0xFFFF).toFloat()
+                u[k] = (mu + (bu * SCALE - mu) * f).toInt().coerceIn(0, 65535).toShort()
+                v[k] = (mv + (bv * SCALE - mv) * f).toInt().coerceIn(0, 65535).toShort()
             }
         }
         frames++

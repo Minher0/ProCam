@@ -210,8 +210,6 @@
     <string name="night_on">On</string>
     <string name="night_off">Off</string>
     <string name="night_hold">Hold still · %1$d/%2$d</string>
-    <plurals name="night_merging">
-        <item quantity="one">Merging %1$d frame…</item>
-        <item quantity="other">Merging %1$d frames…</item>
-    </plurals>
+    <string name="night_merging_progress">Merging · %1$d/%2$d · you can move</string>
+    <string name="night_saving">Saving…</string>
 </resources>

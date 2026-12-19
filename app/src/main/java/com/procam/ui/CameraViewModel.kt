@@ -98,8 +98,13 @@ data class Thumbnail(
     val id: Long = SystemClock.uptimeMillis(),
 )
 
-/** A night burst: [taken] of [total] frames; [merging] once they're all in. */
-data class NightProgress(val taken: Int, val total: Int, val merging: Boolean = false)
+/**
+ * A night burst: [taken] of [total] frames, [merged] of them merged so far; [merging] once the
+ * burst is over (the phone can move), [saving] while the files are written.
+ */
+data class NightProgress(val taken: Int, val total: Int, val merged: Int = 0, val saving: Boolean = false) {
+    val merging: Boolean get() = taken >= total
+}
 
 data class CameraUiState(
     val permissionGranted: Boolean = false,
@@ -773,13 +778,14 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         _shutterEvents.tryEmit(SystemClock.uptimeMillis())
         viewModelScope.launch {
             val shot = try {
-                engine.captureNight { taken, total ->
-                    _state.value = _state.value.copy(night = NightProgress(taken, total, merging = taken >= total))
+                engine.captureNight { taken, merged, total ->
+                    _state.value = _state.value.copy(night = NightProgress(taken, total, merged))
                 }
             } catch (e: CancellationException) {
                 _state.value = _state.value.copy(capturing = false, night = null)
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // OutOfMemoryError included: say so rather than end without a picture.
                 Log.e(TAG, "Night capture failed", e)
                 showMessage(R.string.msg_capture_failed, MediaSaver.reason(e))
                 null
@@ -788,12 +794,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
                 _state.value = _state.value.copy(capturing = false, night = null)
                 return@launch
             }
-            _state.value = _state.value.copy(night = _state.value.night?.copy(merging = true))
+            _state.value = _state.value.copy(night = _state.value.night?.copy(saving = true))
             val saved = try {
                 saver.saveNight(shot, rotation, takenAt, s.settings.jpegQuality)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                Log.e(TAG, "Night save failed", e)
                 MediaSaver.Saved(null, null, jpegError = e)
             } finally {
                 _state.value = _state.value.copy(capturing = false, night = null)

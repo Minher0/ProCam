@@ -203,9 +203,6 @@
     <string name="night_on">Activé</string>
     <string name="night_off">Désactivé</string>
     <string name="night_hold">Ne bougez pas · %1$d/%2$d</string>
-    <plurals name="night_merging">
-        <item quantity="one">Fusion de %1$d image…</item>
-        <item quantity="many">Fusion de %1$d images…</item>
-        <item quantity="other">Fusion de %1$d images…</item>
-    </plurals>
+    <string name="night_merging_progress">Fusion · %1$d/%2$d · vous pouvez bouger</string>
+    <string name="night_saving">Enregistrement…</string>
 </resources>
