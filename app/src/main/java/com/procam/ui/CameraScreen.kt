@@ -283,6 +283,7 @@ fun CameraScreenContent(
                             LensPills(
                                 lenses = state.lenses,
                                 magnification = state.magnification,
+                                cameraId = state.cameraId,
                                 onSelect = actions::selectLens,
                                 modifier = Modifier.padding(bottom = 10.dp),
                             )

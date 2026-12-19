@@ -231,6 +231,15 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("screenshots/01_photo.png")
     }
 
+    /** A phone with an ultra-wide and a macro module on separate camera IDs, macro selected. */
+    @Test fun macroLens() {
+        val lenses = listOf(
+            LensOption("2", 1f, 0.6f), LensOption("0", 1f, 1f), LensOption("0", 2f, 2f), LensOption("3", 1f, 1f, macro = true),
+        )
+        render(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(cameraId = "3", lenses = lenses))
+        compose.onRoot().captureRoboImage("screenshots/23_macro_lens.png")
+    }
+
     @Test fun proModeIsoDial() {
         render(
             baseState(CaptureMode.PRO, CaptureFormat.RAW_JPEG).copy(

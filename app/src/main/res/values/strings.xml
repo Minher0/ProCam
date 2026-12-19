@@ -39,6 +39,7 @@
     <string name="cd_last_photo">Last photo</string>
     <string name="cd_flip">Switch camera</string>
     <string name="cd_lens">%1$s× lens</string>
+    <string name="cd_lens_macro">Macro lens</string>
     <string name="cd_viewfinder">Viewfinder. Tap to focus, touch and hold to lock focus and exposure, pinch to zoom, swipe to change mode.</string>
     <string name="mode_photo">PHOTO</string>
     <string name="mode_pro">PRO</string>
@@ -168,7 +169,7 @@
     <string name="settings_report">Camera Capabilities</string>
     <string name="settings_report_detail">What this phone declares to apps: sizes, frame rates, stabilization. ProCam builds its menus from it.</string>
     <string name="report_fullres_test">Test full sensor resolution (experimental)</string>
-    <string name="report_fullres_running">Testing, about a minute…</string>
+    <string name="report_fullres_running">Testing, up to 3 minutes…</string>
     <string name="action_copy">Copy</string>
     <string name="msg_copied">Copied</string>
     <string name="video_slow_motion">Slow motion</string>

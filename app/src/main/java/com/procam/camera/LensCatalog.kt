@@ -24,6 +24,8 @@ data class LensOption(
     val zoom: Float,
     /** Magnification relative to the main back camera, shown as "0.5", "1", "3". */
     val magnification: Float,
+    /** A close-up lens (fixed focus a few centimetres away), shown apart from the zoom steps. */
+    val macro: Boolean = false,
 )
 
 class LensCatalog(private val manager: CameraManager) {
@@ -39,7 +41,16 @@ class LensCatalog(private val manager: CameraManager) {
         frontId = ids.firstOrNull { facing(it) == CameraMetadata.LENS_FACING_FRONT }
     }
 
-    private val allIds: List<String> = runCatching { manager.cameraIdList.toList() }.getOrDefault(emptyList())
+    /**
+     * Listed cameras, then those the phone does not list but lets apps open: some brands keep
+     * their ultra-wide and macro lenses out of the list (Xiaomi on HyperOS, for one).
+     */
+    private val allIds: List<String> = run {
+        val listed = runCatching { manager.cameraIdList.toList() }.getOrDefault(emptyList())
+        val hidden = (0..HIDDEN_ID_MAX).map { it.toString() }
+            .filter { it !in listed && runCatching { characteristics(it) }.isSuccess }
+        listed + hidden
+    }
 
     fun characteristics(id: String): CameraCharacteristics =
         charCache.getOrPut(id) { manager.getCameraCharacteristics(id) }
@@ -70,19 +81,40 @@ class LensCatalog(private val manager: CameraManager) {
             }
         }
         // Separate cameras on the same side that the main camera cannot reach by zooming.
+        var macro: LensOption? = null
         if (!front) {
-            allIds.filter { it != mainId && facing(it) == CameraMetadata.LENS_FACING_BACK }
+            allIds.filter { it != mainId && facing(it) == CameraMetadata.LENS_FACING_BACK && isColorCamera(it) }
                 .forEach { id ->
                     val other = runCatching { info(id) }.getOrNull() ?: return@forEach
                     val m = niceMagnification(other.equivalentFocal / main.equivalentFocal)
+                    if (macro == null && isMacro(other, m)) {
+                        macro = LensOption(id, 1f, m, macro = true)
+                        return@forEach
+                    }
                     val reachable = main.usesZoomRatio && m in main.zoomMin..main.zoomMax &&
                         main.physicalEquivalentFocals.any { abs(it / main.equivalentFocal - m) < 0.2f }
                     if (!reachable) addUnique(LensOption(id, 1f, m))
                 }
         }
         if (2f in main.zoomMin..main.zoomMax) addUnique(LensOption(mainId, 2f, 2f))
-        return options.sortedBy { it.magnification }
+        return options.sortedBy { it.magnification } + listOfNotNull(macro)
     }
+
+    /** A regular colour camera, not a depth, infrared or monochrome helper sensor. */
+    private fun isColorCamera(id: String): Boolean {
+        val caps = runCatching { characteristics(id).get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) }
+            .getOrNull()?.toSet().orEmpty()
+        return CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE in caps &&
+            CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MONOCHROME !in caps &&
+            CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT !in caps
+    }
+
+    /**
+     * Macro modules are small sensors (2 to 5 MP) with about the main camera's field of view or
+     * narrower; ultra-wide and telephoto modules have far more pixels.
+     */
+    private fun isMacro(c: CameraInfo, magnification: Float): Boolean =
+        c.jpegSize.width.toLong() * c.jpegSize.height <= MACRO_MAX_PIXELS && magnification >= 0.75f
 
     private fun niceMagnification(m: Float): Float = when {
         m < 1f -> (m * 10f).roundToInt() / 10f
@@ -194,6 +226,10 @@ class LensCatalog(private val manager: CameraManager) {
     }
 
     companion object {
+        /** Camera IDs tried beyond the listed ones. */
+        private const val HIDDEN_ID_MAX = 15
+        private const val MACRO_MAX_PIXELS = 5_200_000L
+
         /** 35 mm equivalent: scale by the ratio of a full-frame diagonal (43.27 mm) to the sensor's. */
         fun equivalentFocal(focal: Float, sensorW: Float?, sensorH: Float?): Float {
             if (sensorW == null || sensorH == null || sensorW <= 0f) return focal * 7f

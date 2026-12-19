@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LocalFlorist
 import androidx.compose.material.icons.outlined.Cameraswitch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -294,19 +295,22 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
 
 /**
  * Lens buttons on a dimmed capsule. The selected one grows and shows the live magnification
- * ("2.4x"); the others show their nominal value.
+ * ("2.4x"); the others show their nominal value. A macro lens shows a flower.
  */
 @Composable
 fun LensPills(
     lenses: List<LensOption>,
     magnification: Float,
+    cameraId: String?,
     onSelect: (LensOption) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (lenses.size < 2) return
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
-    val selected = lenses.lastOrNull { it.magnification <= magnification * 1.02f } ?: lenses.first()
+    val steps = lenses.filterNot { it.macro }
+    val selected = lenses.firstOrNull { it.macro && it.cameraId == cameraId }
+        ?: steps.lastOrNull { it.magnification <= magnification * 1.02f } ?: steps.firstOrNull() ?: lenses.first()
     Row(
         modifier
             .clip(ProShapes.Pill)
@@ -320,7 +324,7 @@ fun LensPills(
             val size by animateDpAsState(if (isSel) 40.dp else 32.dp, motion.fastSpatial(), label = "lensSize")
             val fill by animateColorAsState(if (isSel) ProColors.Fill else ProColors.Black.copy(alpha = 0f), motion.defaultEffects(), label = "lensFill")
             val text = if (isSel) Format.zoom(magnification) + "\u00D7" else Format.zoom(lens.magnification)
-            val description = stringResource(R.string.cd_lens, Format.zoom(lens.magnification))
+            val description = if (lens.macro) stringResource(R.string.cd_lens_macro) else stringResource(R.string.cd_lens, Format.zoom(lens.magnification))
             Box(
                 Modifier
                     .size(44.dp)
@@ -335,7 +339,16 @@ fun LensPills(
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(size).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-                    Text(text, style = ProType.Caption, color = if (isSel) ProColors.Safelight else ProColors.Label)
+                    if (lens.macro) {
+                        Icon(
+                            Icons.Rounded.LocalFlorist,
+                            contentDescription = null,
+                            tint = if (isSel) ProColors.Safelight else ProColors.Label,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Text(text, style = ProType.Caption, color = if (isSel) ProColors.Safelight else ProColors.Label)
+                    }
                 }
             }
         }

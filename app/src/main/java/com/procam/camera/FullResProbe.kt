@@ -76,7 +76,7 @@ class FullResProbe(private val manager: CameraManager) {
     }
 
     private suspend fun StringBuilder.probe(cameraId: String) {
-        appendLine("== Test pleine définition (expérimental, essai 2) ==")
+        appendLine("== Test pleine définition (expérimental, essai 3 : remosaic) ==")
         val c = runCatching { manager.getCameraCharacteristics(cameraId) }.getOrElse {
             appendLine("Caractéristiques illisibles : ${it.javaClass.simpleName} ${it.message.orEmpty()}")
             return
@@ -88,35 +88,29 @@ class FullResProbe(private val manager: CameraManager) {
         }
 
         val attempts = mutableListOf<Attempt>()
-        attempts += Attempt("Référence ${mpLabel(binned)}, caméra $cameraId", cameraId, binned, ImageFormat.RAW_SENSOR, dumpAll = true)
+        attempts += Attempt("Référence ${mpLabel(binned)}", cameraId, binned, ImageFormat.RAW_SENSOR, fullStats = false)
 
-        // Lenses the phone does not list but describes: can they really be opened?
-        val listed = runCatching { manager.cameraIdList.toSet() }.getOrDefault(emptySet())
-        for (n in 0..15) {
-            val id = n.toString()
-            if (id in listed) continue
-            val hc = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: continue
-            val size = largestRaw(hc) ?: continue
-            val focal = hc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
-            attempts += Attempt(
-                "Caméra non listée $id (${focal?.let { "%.2f mm".format(Locale.US, it) } ?: "?"})",
-                id, size, ImageFormat.RAW_SENSOR, fullStats = false,
-            )
-        }
-
-        // Full-size buffer: 16 times the binned size, RAW10 as Xiaomi delivers its 200 MP.
+        // Round 3: remosaic is the only Xiaomi setting the camera reacted to (the capture never
+        // came back), so it is tried with more time and in several stream set-ups.
         val full = Size(binned.width * 4, binned.height * 4)
-        fun big(label: String, mode: Int, session: Map<String, Int> = emptyMap(), still: Map<String, Int> = emptyMap(), stream: Map<String, Int> = emptyMap()) =
-            Attempt(label, cameraId, full, ImageFormat.RAW10, null, mode, USAGE_FULL_SIZE, session, still, stream, fullStats = false)
-        attempts += big("200 Mpx, réglage de session operation = 0x9004", VENDOR_MODE_200MP, session = mapOf(XIAOMI_OPERATION to VENDOR_MODE_200MP))
-        attempts += big("200 Mpx, réglage de session previewFullSize = 1", VENDOR_MODE_200MP, session = mapOf(XIAOMI_FULL_SIZE to 1))
-        attempts += big("200 Mpx, $REMOSAIC_TAG = 1", VENDOR_MODE_200MP, still = mapOf(REMOSAIC_TAG to 1))
-        for (m in 0..4) {
-            attempts += big("200 Mpx, mode capteur $m sur la prise (mode 0x9004)", VENDOR_MODE_200MP, still = mapOf(SENSOR_MODE_TAG to m))
-        }
-        for (m in 0..4) {
-            attempts += big("200 Mpx, mode capteur $m en continu (mode normal)", 0, stream = mapOf(SENSOR_MODE_TAG to m))
-        }
+        val half = Size(binned.width * 2, binned.height * 2)
+        val on = mapOf(REMOSAIC_TAG to 1)
+        fun remosaic(label: String, size: Size, format: Int, mode: Int, session: Boolean = false, stream: Boolean = false) =
+            Attempt(
+                label, cameraId, size, format, null, mode,
+                usage = if (size == binned) USAGE_CPU else USAGE_FULL_SIZE,
+                sessionTags = if (session) on else emptyMap(),
+                stillTags = on,
+                streamTags = if (stream) on else emptyMap(),
+                fullStats = size != binned,
+            )
+        attempts += remosaic("Remosaic, taille normale (contrôle)", binned, ImageFormat.RAW_SENSOR, 0)
+        attempts += remosaic("Remosaic 200 Mpx", full, ImageFormat.RAW10, 0)
+        attempts += remosaic("Remosaic 200 Mpx", full, ImageFormat.RAW10, VENDOR_MODE_200MP, stream = true)
+        attempts += remosaic("Remosaic 200 Mpx, aussi en session", full, ImageFormat.RAW10, VENDOR_MODE_200MP, session = true)
+        attempts += remosaic("Remosaic 200 Mpx", full, ImageFormat.RAW_SENSOR, VENDOR_MODE_200MP)
+        attempts += remosaic("Remosaic 50 Mpx", half, ImageFormat.RAW10, VENDOR_MODE_200MP)
+        attempts += remosaic("Remosaic 50 Mpx", half, ImageFormat.RAW_SENSOR, 0, stream = true)
 
         for ((i, a) in attempts.withIndex()) {
             append("${i + 1}. ${a.label} · ${formatName(a.format)} ${a.size.width}×${a.size.height}")
@@ -140,6 +134,7 @@ class FullResProbe(private val manager: CameraManager) {
     private fun mpLabel(s: Size) = "%.1f Mpx".format(Locale.FRANCE, s.width.toLong() * s.height / 1e6)
 
     // The vendor gralloc usage (RenderScript bit) and session modes are not public constants.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // getCompleted, after isCompleted
     @SuppressLint("MissingPermission", "WrongConstant") // Only reachable from the viewfinder, after permission.
     private suspend fun attempt(a: Attempt): String {
         var device: CameraDevice? = null
@@ -213,8 +208,16 @@ class FullResProbe(private val manager: CameraManager) {
             val image = try {
                 withTimeout(STILL_TIMEOUT_MS) { gotImage.await() }
             } catch (e: Exception) {
-                if (notes.isNotEmpty()) throw IllegalStateException("${describe(e)} (${notes.joinToString(", ")})")
-                throw e
+                // Say whether the camera finished the capture without delivering the picture.
+                val r = if (result.isCompleted) runCatching { result.getCompleted() }.getOrNull() else null
+                val got = when {
+                    r != null -> "; résultat reçu sans image : " + r.keys
+                        .filter { CameraReport.isVendor(it.name) && CameraReport.relevant(it.name) && !it.name.endsWith("sensor_mode_info") }
+                        .joinToString(", ") { k -> "${k.name.substringAfterLast('.')} = ${vendorValue(k.name, runCatching { r.get(k) }.getOrNull())}" }
+                    result.isCompleted -> "; prise signalée en échec"
+                    else -> "; aucun résultat de prise"
+                }
+                throw IllegalStateException("${describe(e)}$got (${notes.joinToString(", ")})")
             }
             val elapsed = SystemClock.elapsedRealtime() - started
             val total = runCatching { withTimeout(RESULT_TIMEOUT_MS) { result.await() } }.getOrNull()
@@ -419,7 +422,7 @@ class FullResProbe(private val manager: CameraManager) {
         private const val OPEN_TIMEOUT_MS = 5_000L
         private const val CONFIGURE_TIMEOUT_MS = 8_000L
         private const val WARMUP_MS = 1_200L
-        private const val STILL_TIMEOUT_MS = 12_000L
+        private const val STILL_TIMEOUT_MS = 25_000L
         private const val RESULT_TIMEOUT_MS = 2_000L
     }
 }
