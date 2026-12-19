@@ -253,7 +253,7 @@ fun Viewfinder(
                     tracker.addPointerInputChange(down)
                     var gesture = Gesture.NONE
                     var pan = Offset.Zero
-                    var pinchStart = current.zoom
+                    var pinchStart = current.magnification
                     var pinchFactor = 1f
                     val evStops = current.info?.let { Stops.ev(it.evRange, it.evStep) }.orEmpty()
                     val evStart = Stops.nearestInt(evStops.ifEmpty { listOf(0) }, current.photoEv)
@@ -296,11 +296,13 @@ fun Viewfinder(
                         if (pressed.size >= 2 && gesture != Gesture.LONG) {
                             if (gesture != Gesture.PINCH) {
                                 gesture = Gesture.PINCH
-                                pinchStart = current.zoom
+                                pinchStart = current.magnification
                                 pinchFactor = 1f
                             }
                             pinchFactor *= event.calculateZoom()
-                            vm.setZoom(pinchStart * pinchFactor)
+                            // Past either end the pinch stops counting, so pinching back responds at once.
+                            current.zoomRange?.let { r -> pinchFactor = pinchFactor.coerceIn(r.start / pinchStart, r.endInclusive / pinchStart) }
+                            vm.setMagnification(pinchStart * pinchFactor)
                             event.changes.forEach { it.consume() }
                             continue
                         }

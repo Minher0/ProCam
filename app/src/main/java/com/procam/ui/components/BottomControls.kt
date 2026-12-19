@@ -71,6 +71,16 @@ import com.procam.ui.theme.ProType
 import android.os.SystemClock
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import com.procam.ui.theme.Haptics
+import kotlin.math.abs
 
 /**
  * Shutter: a white ring and disc. Press squishes the disc (fastSpatial). While a timer counts down
@@ -296,6 +306,9 @@ fun ModeSwitch(mode: CaptureMode, onMode: (CaptureMode) -> Unit, modifier: Modif
 /**
  * Lens buttons on a dimmed capsule. The selected one grows and shows the live magnification
  * ("2.4x"); the others show their nominal value. A macro lens shows a flower.
+ *
+ * Holding them, or dragging sideways across them, opens the zoom [wheel]; the same finger then
+ * turns it without lifting. While the wheel shows, the buttons only pass drags to it.
  */
 @Composable
 fun LensPills(
@@ -304,6 +317,7 @@ fun LensPills(
     cameraId: String?,
     onSelect: (LensOption) -> Unit,
     modifier: Modifier = Modifier,
+    wheel: ZoomWheelDriver? = null,
 ) {
     if (lenses.size < 2) return
     val motion = LocalMotion.current
@@ -311,8 +325,10 @@ fun LensPills(
     val steps = lenses.filterNot { it.macro }
     val selected = lenses.firstOrNull { it.macro && it.cameraId == cameraId }
         ?: steps.lastOrNull { it.magnification <= magnification * 1.02f } ?: steps.firstOrNull() ?: lenses.first()
+    val wheelShown = wheel?.visible == true
     Row(
         modifier
+            .then(if (wheel == null) Modifier else Modifier.pointerInput(wheel) { wheelGesture(wheel, haptics) })
             .clip(ProShapes.Pill)
             .background(ProColors.Scrim)
             .padding(4.dp),
@@ -328,7 +344,7 @@ fun LensPills(
             Box(
                 Modifier
                     .size(44.dp)
-                    .clickable(role = Role.Button) {
+                    .clickable(enabled = !wheelShown, role = Role.Button) {
                         haptics.perform(Haptic.SEGMENT_TICK)
                         onSelect(lens)
                     }
@@ -354,3 +370,54 @@ fun LensPills(
         }
     }
 }
+
+/**
+ * Hold (long-press timeout) or drag sideways past the touch slop: the wheel opens and follows this
+ * finger. Read in the Initial pass so that, once the wheel has the finger, the buttons under it
+ * never see a click.
+ */
+private suspend fun PointerInputScope.wheelGesture(wheel: ZoomWheelDriver, haptics: Haptics) {
+    val tracker = VelocityTracker()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        tracker.resetTracking()
+        tracker.addPointerInputChange(down)
+        var started = wheel.visible
+        if (started) wheel.start()
+        var dragX = 0f
+        val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+        while (true) {
+            val event = if (started) {
+                awaitPointerEvent(PointerEventPass.Initial)
+            } else {
+                withTimeoutOrNull((longPressAt - SystemClock.uptimeMillis()).coerceAtLeast(1L)) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                }
+            }
+            if (event == null) {
+                started = true
+                haptics.perform(Haptic.LONG_PRESS)
+                wheel.start()
+                continue
+            }
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            tracker.addPointerInputChange(change)
+            val dx = change.positionChange().x
+            if (!started) {
+                dragX += dx
+                if (abs(dragX) > viewConfiguration.touchSlop) {
+                    started = true
+                    wheel.start()
+                }
+            } else {
+                wheel.drag(dx)
+            }
+            if (started) event.changes.forEach { it.consume() }
+            if (!change.pressed) {
+                if (started) wheel.release(tracker.calculateVelocity().x)
+                break
+            }
+        }
+    }
+}
+

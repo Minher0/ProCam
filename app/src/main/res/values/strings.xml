@@ -40,6 +40,7 @@
     <string name="cd_flip">Switch camera</string>
     <string name="cd_lens">%1$s× lens</string>
     <string name="cd_lens_macro">Macro lens</string>
+    <string name="cd_zoom_wheel">Zoom wheel</string>
     <string name="cd_viewfinder">Viewfinder. Tap to focus, touch and hold to lock focus and exposure, pinch to zoom, swipe to change mode.</string>
     <string name="mode_photo">PHOTO</string>
     <string name="mode_pro">PRO</string>

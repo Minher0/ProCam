@@ -62,6 +62,10 @@ import com.procam.ui.components.SettingsSheet
 import com.procam.ui.components.StabilizationState
 import com.procam.ui.components.PhotoFrameState
 import com.procam.ui.components.CameraReportDialog
+import androidx.compose.animation.core.animateFloatAsState
+import com.procam.ui.components.wheelMajors
+import com.procam.ui.components.rememberZoomWheelDriver
+import com.procam.ui.components.ZoomWheel
 import com.procam.ui.components.UpdateSheet
 import com.procam.update.UpdateAction
 import com.procam.update.UpdateState
@@ -192,11 +196,23 @@ fun CameraScreenContent(
     initialSettingsOpen: Boolean = false,
     initialFormatMenuOpen: Boolean = false,
     initialStabilizationOpen: Boolean = false,
+    initialZoomWheel: Boolean = false,
     update: UpdateUi? = null,
     onUpdate: (UpdateAction) -> Unit = {},
 ) {
     val motion = LocalMotion.current
     val haptics = rememberHaptics(state.settings.haptics)
+
+    // The zoom wheel spans every camera of this side, as one lens.
+    val zoomRange = state.zoomRange
+    val wheelMajors = remember(zoomRange, state.lenses) {
+        zoomRange?.let { r -> wheelMajors(r, state.lenses.filterNot { it.macro }.map { it.magnification }) }.orEmpty()
+    }
+    val wheel = rememberZoomWheelDriver(
+        state.magnification, zoomRange, wheelMajors, actions::setMagnification,
+        haptics = haptics, initiallyVisible = initialZoomWheel,
+    )
+    val pillsAlpha by animateFloatAsState(if (wheel.visible) 0f else 1f, motion.fastEffects(), label = "pillsAlpha")
 
     // Icons counter-rotate with the phone, along the shortest path.
     val iconRotation = remember { Animatable(-orientation.toFloat()) }
@@ -280,13 +296,19 @@ fun CameraScreenContent(
                             }
                         }
                         AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
-                            LensPills(
-                                lenses = state.lenses,
-                                magnification = state.magnification,
-                                cameraId = state.cameraId,
-                                onSelect = actions::selectLens,
-                                modifier = Modifier.padding(bottom = 10.dp),
-                            )
+                            Box(contentAlignment = Alignment.BottomCenter) {
+                                if (zoomRange != null) {
+                                    ZoomWheel(wheel, state.magnification, zoomRange, wheelMajors, state.focal35AtOne)
+                                }
+                                LensPills(
+                                    lenses = state.lenses,
+                                    magnification = state.magnification,
+                                    cameraId = state.cameraId,
+                                    onSelect = actions::selectLens,
+                                    modifier = Modifier.padding(bottom = 10.dp).graphicsLayer { alpha = pillsAlpha },
+                                    wheel = wheel.takeIf { zoomRange != null },
+                                )
+                            }
                         }
                     }
                 }

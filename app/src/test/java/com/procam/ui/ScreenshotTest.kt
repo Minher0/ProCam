@@ -31,6 +31,7 @@ import com.procam.camera.CaptureMode
 import com.procam.camera.FrameAnalyzer
 import com.procam.camera.FrameStats
 import com.procam.camera.LensOption
+import com.procam.camera.ZoomCamera
 import com.procam.camera.LiveReadout
 import com.procam.camera.NormalizedPoint
 import com.procam.camera.ProControl
@@ -166,6 +167,7 @@ class ScreenshotTest {
         override fun flipCamera() = Unit
         override fun updateSettings(transform: (AppSettings) -> AppSettings) = Unit
         override fun notify(text: Int) = Unit
+        override fun setMagnification(magnification: Float) = Unit
         override fun cameraReport() = ""
     }
 
@@ -210,6 +212,7 @@ class ScreenshotTest {
         settingsOpen: Boolean = false,
         menuOpen: Boolean = false,
         stabilizationOpen: Boolean = false,
+        zoomWheel: Boolean = false,
     ) {
         compose.setContent {
             ProCamTheme {
@@ -218,6 +221,7 @@ class ScreenshotTest {
                     onOpenLastPhoto = { _ -> }, viewfinder = { FakeViewfinder(state, it) },
                     initialSettingsOpen = settingsOpen, initialFormatMenuOpen = menuOpen,
                     initialStabilizationOpen = stabilizationOpen,
+                    initialZoomWheel = zoomWheel,
                 )
             }
         }
@@ -237,6 +241,17 @@ class ScreenshotTest {
         )
         render(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(cameraId = "3", lenses = lenses))
         compose.onRoot().captureRoboImage("screenshots/23_macro_lens.png")
+    }
+
+    /** Zoom wheel open at 1.2x across an ultra-wide (0.6x) and a main camera (1x to 10x). */
+    @Test fun zoomWheel() {
+        val lenses = listOf(LensOption("2", 1f, 0.6f), LensOption("0", 1f, 1f), LensOption("0", 2f, 2f), LensOption("3", 1f, 1f, macro = true))
+        val cameras = listOf(ZoomCamera("2", 0.6f, 1f, 2f), ZoomCamera("0", 1f, 1f, 10f))
+        render(
+            baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(lenses = lenses, zoomCameras = cameras, focal35AtOne = 23f, zoom = 1.2f),
+            zoomWheel = true,
+        )
+        compose.onRoot().captureRoboImage("screenshots/24_zoom_wheel.png")
     }
 
     @Test fun proModeIsoDial() {

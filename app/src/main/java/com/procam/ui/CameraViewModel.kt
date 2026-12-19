@@ -34,6 +34,8 @@ import com.procam.camera.VideoResolution
 import com.procam.camera.VideoSize
 import com.procam.camera.AspectRatio
 import com.procam.camera.VideoSpec
+import com.procam.camera.ZoomCamera
+import com.procam.camera.ZoomPlan
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
@@ -98,6 +100,10 @@ data class CameraUiState(
     val cameraId: String? = null,
     val info: CameraInfo? = null,
     val lenses: List<LensOption> = emptyList(),
+    /** Cameras the zoom moves between on this side, as one scale of magnifications. */
+    val zoomCameras: List<ZoomCamera> = emptyList(),
+    /** 35 mm equivalent focal length at 1x, for the zoom wheel's labels. */
+    val focal35AtOne: Float? = null,
     val zoom: Float = 1f,
     val flash: FlashMode = FlashMode.OFF,
     val timer: TimerDelay = TimerDelay.OFF,
@@ -160,6 +166,10 @@ data class CameraUiState(
     /** Magnification relative to the main camera, as shown on the lens buttons. */
     val magnification: Float
         get() = (lenses.firstOrNull { it.cameraId == cameraId && it.zoom == 1f }?.magnification ?: 1f) * zoom
+
+    /** Magnifications the zoom wheel covers; null when the current camera zooms on its own (macro). */
+    val zoomRange: ClosedFloatingPointRange<Float>?
+        get() = if (zoomCameras.any { it.cameraId == cameraId }) ZoomPlan.range(zoomCameras) else null
 }
 
 /** What the camera UI can ask for. Implemented by [CameraViewModel]; faked in previews and tests. */
@@ -175,6 +185,8 @@ interface CameraActions {
     fun flipCamera()
     fun updateSettings(transform: (AppSettings) -> AppSettings)
     fun notify(@StringRes text: Int)
+    /** Zoom to a magnification across the cameras of this side (ultra-wide below 1x, main above). */
+    fun setMagnification(magnification: Float)
     /** Plain-text report of the camera's declared capabilities and what it really applies. */
     fun cameraReport(): String
 }
@@ -252,9 +264,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             front = front,
             cameraId = id,
             info = id?.let { runCatching { catalog.info(it) }.getOrNull() },
-            lenses = runCatching { catalog.lensOptions(front) }.getOrDefault(emptyList()),
             settings = store.load(),
-        )
+        ).let { withLenses(it, runCatching { catalog.lensOptions(front) }.getOrDefault(emptyList())) }
         // Never let capability probing stop the app from starting: video falls back to 1080p30.
         return runCatching { withVideo(s) }.getOrElse { e ->
             Log.e(TAG, "Video capabilities unavailable", e)
@@ -608,6 +619,33 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         it.copy(zoom = zoom.coerceIn(info.zoomMin, info.zoomMax))
     }
 
+    /**
+     * Pinch and zoom wheel: one magnification scale over separate cameras. Crossing a camera's base
+     * magnification reopens on that camera (never while recording); a camera outside the scale
+     * (a macro module) just zooms itself.
+     */
+    override fun setMagnification(magnification: Float) {
+        val s = _state.value
+        val plan = ZoomPlan.choose(s.zoomCameras, s.cameraId, magnification, canSwitch = s.recording == null)
+        if (plan == null) {
+            val base = s.lenses.firstOrNull { it.cameraId == s.cameraId && it.zoom == 1f }?.magnification ?: 1f
+            setZoom(magnification / base)
+            return
+        }
+        val (id, zoom) = plan
+        if (id == s.cameraId) setZoom(zoom) else switchCamera(id, zoom)
+    }
+
+    /** The lens buttons and the zoom scale they span. */
+    private fun withLenses(s: CameraUiState, lenses: List<LensOption>): CameraUiState {
+        val catalog = engine.catalog
+        val cameras = lenses.filter { !it.macro && it.zoom == 1f }.mapNotNull { lens ->
+            runCatching { catalog.info(lens.cameraId) }.getOrNull()?.let { ZoomCamera(lens.cameraId, lens.magnification, it.zoomMin, it.zoomMax) }
+        }.distinctBy { it.cameraId }
+        val one = cameras.firstOrNull { it.base == 1f }?.let { runCatching { catalog.info(it.cameraId) }.getOrNull() }
+        return s.copy(lenses = lenses, zoomCameras = cameras, focal35AtOne = one?.equivalentFocal)
+    }
+
     override fun selectLens(option: LensOption) {
         val s = _state.value
         if (option.cameraId != s.cameraId) {
@@ -622,7 +660,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         if (s.recording != null) return
         val front = !s.front
         val id = (if (front) engine.catalog.frontId else engine.catalog.backId) ?: return
-        mutate(push = false) { it.copy(front = front, lenses = engine.catalog.lensOptions(front)) }
+        mutate(push = false) { withLenses(it.copy(front = front), engine.catalog.lensOptions(front)) }
         switchCamera(id, 1f)
     }
 
