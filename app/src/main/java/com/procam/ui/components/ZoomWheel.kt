@@ -308,4 +308,4 @@ private val WHEEL_HEIGHT = 176.dp
 private val WHEEL_TOP = 34.dp
 private const val DEG_PER_STOP = 34f
 private const val MAX_ANGLE = 62f
-private const val WHEEL_HIDE_MS = 2_500L
+private const val WHEEL_HIDE_MS = 500L
