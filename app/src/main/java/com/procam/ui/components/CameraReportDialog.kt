@@ -54,13 +54,16 @@ import kotlinx.coroutines.launch
  * selectable, with Copy and Share so it can be sent as text.
  */
 @Composable
-fun CameraReportDialog(report: String, onDismiss: () -> Unit) {
+fun CameraReportDialog(report: String, onDismiss: () -> Unit, onFullResTest: (suspend () -> String)? = null) {
     val context = LocalContext.current
     val shareTitle = stringResource(R.string.action_share)
     val scope = rememberCoroutineScope()
     val canExport = remember { StockCameraExport.isPresent(context) }
     var exportResult by remember { mutableStateOf<Result<List<String>>?>(null) }
     var exporting by remember { mutableStateOf(false) }
+    var text by remember(report) { mutableStateOf(report) }
+    var testing by remember { mutableStateOf(false) }
+    val vertical = rememberScrollState()
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
@@ -89,12 +92,27 @@ fun CameraReportDialog(report: String, onDismiss: () -> Unit) {
                     .padding(horizontal = 12.dp)
                     .clip(ProShapes.Card)
                     .background(ProColors.Sheet)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(vertical)
                     .horizontalScroll(rememberScrollState())
                     .padding(12.dp),
             ) {
                 SelectionContainer {
-                    Text(report, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = ProColors.Label)
+                    Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = ProColors.Label)
+                }
+            }
+            if (onFullResTest != null) {
+                ReportButton(
+                    stringResource(if (testing) R.string.report_fullres_running else R.string.report_fullres_test),
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
+                    enabled = !testing,
+                ) {
+                    testing = true
+                    scope.launch {
+                        val result = runCatching { onFullResTest() }.getOrElse { "Test interrompu : ${it.message}" }
+                        text = text.trimEnd() + "\n\n" + result
+                        testing = false
+                        vertical.animateScrollTo(vertical.maxValue)
+                    }
                 }
             }
             if (canExport) {
@@ -124,11 +142,11 @@ fun CameraReportDialog(report: String, onDismiss: () -> Unit) {
             ) {
                 ReportButton(stringResource(R.string.action_copy), Modifier.weight(1f)) {
                     context.getSystemService(ClipboardManager::class.java)
-                        ?.setPrimaryClip(ClipData.newPlainText("ProCam", report))
+                        ?.setPrimaryClip(ClipData.newPlainText("ProCam", text))
                     Toast.makeText(context, R.string.msg_copied, Toast.LENGTH_SHORT).show()
                 }
                 ReportButton(stringResource(R.string.action_share), Modifier.weight(1f), primary = true) {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                     context.startActivity(Intent.createChooser(send, shareTitle))
                 }
             }

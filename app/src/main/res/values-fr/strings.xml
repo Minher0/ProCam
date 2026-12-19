@@ -161,6 +161,8 @@
     <string name="settings_diagnostics">Diagnostic</string>
     <string name="settings_report">Capacités de la caméra</string>
     <string name="settings_report_detail">Ce que le téléphone déclare aux apps : tailles, cadences, stabilisation. ProCam construit ses menus à partir de là.</string>
+    <string name="report_fullres_test">Tester la pleine définition (expérimental)</string>
+    <string name="report_fullres_running">Test en cours, jusqu\'à 3 minutes…</string>
     <string name="report_export_camera">Exporter l\'appli Appareil photo (diagnostic)</string>
     <string name="report_export_running">Copie en cours…</string>
     <string name="report_export_done">Copié dans Téléchargements/ProCam : %1$s</string>

@@ -1,6 +1,7 @@
 package com.procam.ui
 
 import android.app.Application
+import android.hardware.camera2.CameraManager
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.net.Uri
@@ -15,6 +16,7 @@ import com.procam.camera.CameraInfo
 import com.procam.camera.CaptureFormat
 import com.procam.camera.CaptureMode
 import com.procam.camera.FlashMode
+import com.procam.camera.FullResProbe
 import com.procam.camera.FrameStats
 import com.procam.camera.Geometry
 import com.procam.camera.LensOption
@@ -40,6 +42,7 @@ import android.util.Log
 import android.util.Size
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -177,6 +180,8 @@ interface CameraActions {
     fun notify(@StringRes text: Int)
     /** Plain-text report of the camera's declared capabilities and what it really applies. */
     fun cameraReport(): String
+    /** Experimental full-resolution capture test; the viewfinder pauses while it runs. */
+    suspend fun fullResTest(): String
 }
 
 class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
@@ -534,6 +539,25 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     override fun cameraReport(): String = engine.report(_state.value.cameraId)
+
+    /**
+     * Runs [FullResProbe] on the main back camera with the viewfinder closed, then reopens it.
+     * Runs in the view model so closing the report does not stop it half-way.
+     */
+    override suspend fun fullResTest(): String = viewModelScope.async {
+        val id = engine.catalog.backId ?: return@async "Pas de caméra arrière"
+        openJob?.cancel()
+        try {
+            openMutex.withLock {
+                finishRecording()
+                mutate(push = false) { it.copy(switching = true) }
+                engine.close()
+                FullResProbe(getApplication<Application>().getSystemService(CameraManager::class.java)).run(id)
+            }
+        } finally {
+            requestOpen()
+        }
+    }.await()
 
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val before = _state.value
