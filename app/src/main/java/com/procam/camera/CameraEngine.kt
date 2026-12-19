@@ -864,9 +864,138 @@ class CameraEngine(context: Context) {
             drainNight(reader)
             return
         }
+        burstCollector?.let { collector ->
+            // Every image waiting, not just one: several frames of a burst can arrive together.
+            while (true) {
+                val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: break
+                collector.image(raw = reader === rawReader, image)
+            }
+            return
+        }
         val image = runCatching { reader.acquireNextImage() }.getOrNull() ?: return
         val target = pending?.let { if (reader === rawReader) it.raw else if (reader === jpegReader) it.jpeg else null }
         if (target == null || !target.complete(image)) image.close()
+    }
+
+    /** The burst under way: its images go to it, copied and closed at once (camera thread). */
+    private class BurstCollector(val assembler: BurstAssembler<TotalCaptureResult>) {
+        fun image(raw: Boolean, image: Image) {
+            val ts = image.timestamp
+            val copied = try {
+                if (raw) RawCopy.of(image) else jpegBytesOf(image)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Burst image copy failed", e)
+                null
+            } finally {
+                image.close()
+            }
+            if (raw) assembler.raw(ts, copied as RawCopy?) else assembler.jpeg(ts, copied as ByteArray?)
+        }
+
+        private fun jpegBytesOf(image: Image): ByteArray {
+            val buffer = image.planes[0].buffer
+            buffer.rewind()
+            return ByteArray(buffer.remaining()).also { buffer.get(it) }
+        }
+    }
+
+    @Volatile private var burstCollector: BurstCollector? = null
+
+    /**
+     * A burst, the way Open Camera runs its fast bursts: the still requests are pipelined (up to
+     * [BURST_IN_FLIGHT] at once, each sent as soon as a frame comes back, never waiting for one
+     * to be written), they don't draw the viewfinder (lighter for the camera, which keeps its own
+     * preview going in between), there is no flash and no flash metering, and every image is
+     * copied out of its buffer the moment it arrives. JPEG, RAW or both, as [spec] says.
+     *
+     * Runs while [keepGoing] is true; hands each frame to [onFrame], whose suspension (a full save
+     * queue) holds back new requests: the burst then runs at the storage's pace, without piling
+     * up frames in memory. Returns the number of frames taken.
+     */
+    suspend fun burst(spec: StillSpec, keepGoing: () -> Boolean, onFrame: suspend (BurstFrame) -> Unit): Int = withContext(dispatcher) {
+        if (videoSpec != null || night) throw IllegalStateException("No burst in this mode")
+        val s = session ?: throw IllegalStateException("Camera not ready")
+        val dev = device ?: throw IllegalStateException("Camera not ready")
+        val camInfo = info!!
+        val chars = characteristics!!
+        val p = paramsFlow.value.let { if (it.flash != FlashMode.TORCH) it.copy(flash = FlashMode.OFF) else it }
+
+        val wantRaw = spec.format.raw && rawReader != null
+        val wantJpeg = jpegReader != null && (spec.format.jpeg || !wantRaw)
+        if (!wantRaw && !wantJpeg) throw IllegalStateException("No still output")
+        val b = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+        jpegReader?.takeIf { wantJpeg }?.let { b.addTarget(it.surface) }
+        rawReader?.takeIf { wantRaw }?.let { b.addTarget(it.surface) }
+        apply(b, p, still = true, jpegOrientation = spec.jpegOrientation, jpegQuality = spec.jpegQuality, raw = wantRaw)
+        b.setTag(BURST_TAG)
+        val request = b.build()
+
+        val arrivals = kotlinx.coroutines.channels.Channel<BurstAssembler.Part<TotalCaptureResult>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val assembler = BurstAssembler<TotalCaptureResult>(wantJpeg, wantRaw) { arrivals.trySend(it) }
+        val collector = BurstCollector(assembler)
+        val physicalChars = HashMap<String, CameraCharacteristics?>()
+        val callback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                assembler.started(frameNumber, timestamp)
+            }
+
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                assembler.result(result.frameNumber, result.get(CaptureResult.SENSOR_TIMESTAMP), result)
+            }
+
+            override fun onCaptureFailed(session: CameraCaptureSession, request: CaptureRequest, failure: CaptureFailure) {
+                assembler.failed(failure.frameNumber)
+            }
+
+            override fun onCaptureBufferLost(session: CameraCaptureSession, request: CaptureRequest, target: Surface, frameNumber: Long) {
+                assembler.lost(frameNumber, raw = target == rawReader?.surface)
+            }
+        }
+
+        val maxInFlight = if (wantRaw) BURST_IN_FLIGHT_RAW else BURST_IN_FLIGHT
+        val wallStart = System.currentTimeMillis()
+        var firstSensorTs = -1L
+        var inFlight = 0
+        var taken = 0
+        burstCollector = collector
+        try {
+            while (true) {
+                while (inFlight < maxInFlight && keepGoing()) {
+                    s.capture(request, callback, handler)
+                    inFlight++
+                }
+                if (inFlight == 0) break
+                val exposureMs = if (p.manualExposure) (p.exposureNs ?: 0L) / 1_000_000L else 0L
+                val arrival = withTimeoutOrNull(CAPTURE_TIMEOUT_MS + exposureMs * 2) { arrivals.receive() }
+                    ?: throw IllegalStateException("Burst: no frame from the camera")
+                inFlight--
+                if (arrival !is BurstAssembler.Part.Done) continue
+                val result = arrival.result
+                val sensorTs = arrival.timestamp
+                if (firstSensorTs < 0) firstSensorTs = sensorTs
+                val physicalId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)?.takeIf { it != camInfo.id }
+                val physical = physicalId?.let { id ->
+                    physicalChars.getOrPut(id) { runCatching { manager.getCameraCharacteristics(id) }.getOrNull() }
+                }
+                taken++
+                onFrame(
+                    BurstFrame(
+                        jpeg = arrival.jpeg,
+                        raw = arrival.raw,
+                        result = result,
+                        characteristics = chars,
+                        physicalCharacteristics = physical,
+                        takenAt = wallStart + (sensorTs - firstSensorTs) / 1_000_000L,
+                        rotation = spec.jpegOrientation,
+                    ),
+                )
+            }
+        } finally {
+            burstCollector = null
+            assembler.clear()
+            arrivals.close()
+        }
+        taken
     }
 
     /** Takes one still. Suspends until the sensor read-out and the image buffers are ready. */
@@ -1137,6 +1266,10 @@ class CameraEngine(context: Context) {
         private const val NIGHT_YUV_TAG = "procam.night.yuv"
         /** Beyond a frame's exposure, how long a night burst waits for it. */
         private const val NIGHT_FRAME_WAIT_MS = 5_000L
+        /** Burst requests in flight at once (Open Camera keeps up to 5); fewer with RAW, 25 MB a frame. */
+        private const val BURST_IN_FLIGHT = 4
+        private const val BURST_IN_FLIGHT_RAW = 3
+        private const val BURST_TAG = "procam.burst"
         /** Marks the requests whose frames are recorded. */
         private const val RECORDING_TAG = "procam.recording"
         /**

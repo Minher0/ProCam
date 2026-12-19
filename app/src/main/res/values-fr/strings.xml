@@ -208,7 +208,7 @@
     <string name="msg_night_jpeg_lost">DNG de nuit enregistré ; la caméra n’a pas fourni les images du JPEG.</string>
     <string name="msg_night_raw_lost">JPEG de nuit enregistré ; la caméra n’a pas fourni les images RAW.</string>
     <string name="settings_burst">Rafale</string>
-    <string name="settings_burst_detail">Maintenir le déclencheur, ou volume moins, prend des photos à la suite jusqu’au relâcher. En JPEG, pour tenir la cadence.</string>
+    <string name="settings_burst_detail">Maintenir le déclencheur, ou volume moins, prend des photos à la suite jusqu’au relâcher, dans le format choisi (JPEG, RAW ou les deux).</string>
     <string name="msg_burst_saved">Rafale enregistrée (%1$d)</string>
     <string name="msg_burst_partial">Rafale incomplète : %1$d sur %2$d</string>
     <string name="cd_burst_count">Rafale en cours : %1$d</string>

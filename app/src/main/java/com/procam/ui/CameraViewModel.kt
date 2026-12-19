@@ -14,6 +14,7 @@ import com.procam.camera.CameraEngine
 import com.procam.camera.CameraInfo
 import com.procam.camera.CaptureFormat
 import com.procam.camera.CaptureMode
+import com.procam.camera.BurstFrame
 import com.procam.camera.DescriptorFile
 import com.procam.camera.FlashMode
 import com.procam.camera.GyroflowCapture
@@ -150,11 +151,11 @@ data class CameraUiState(
     val burst: Int? = null,
 ) {
     /**
-     * Holding the shutter shoots a burst: in Photo and Pro, without night mode or the timer, when
-     * JPEGs are written (a burst is in JPEG, to keep the pace), and when the setting is on.
+     * Holding the shutter shoots a burst: in Photo and Pro (JPEG, RAW or both), without night mode
+     * or the timer, when the setting is on.
      */
     val burstAvailable: Boolean
-        get() = settings.burst && !mode.video && !nightActive && timer == TimerDelay.OFF && effectiveFormat.jpeg
+        get() = settings.burst && !mode.video && !nightActive && timer == TimerDelay.OFF
 
     /** Night mode applies: Photo mode with the moon on. */
     val nightActive: Boolean get() = mode == CaptureMode.PHOTO && settings.night
@@ -879,10 +880,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     @Volatile private var burstHeld = false
 
     /**
-     * A burst: JPEG after JPEG, back to back, while the shutter is held (at most [MAX_BURST]).
-     * Each JPEG is copied out of the camera's buffer at once and written in the background, so
-     * the camera never waits for the storage, and a slow storage only slows the burst (a short
-     * queue) rather than filling the memory. No flash, no flash metering between frames.
+     * A burst while the shutter is held (at most [MAX_BURST]), in the photo format: JPEG, RAW or
+     * both. The engine pipelines the requests and copies every image out of the camera at once
+     * (CameraEngine.burst); here each frame goes to a short queue written in the background. A
+     * full queue holds back the camera, so a slow storage slows the burst instead of filling the
+     * memory (Open Camera does the same). No flash, no flash metering between frames.
      */
     override fun startBurst() {
         val s = _state.value
@@ -891,21 +893,29 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             return
         }
         val info = s.info ?: return
-        val quality = s.settings.jpegQuality
+        val format = s.effectiveFormat
+        val uncompressed = s.settings.uncompressedDng
+        val rotation = Geometry.jpegOrientation(info.sensorOrientation, _orientation.value, info.isFront)
+        val spec = StillSpec(format, rotation, s.settings.jpegQuality, burst = true)
+        val burstStart = System.currentTimeMillis()
         burstHeld = true
         _state.value = s.copy(capturing = true, burst = 0)
         // One flash of the viewfinder for the whole burst: one per frame would strobe.
         _shutterEvents.tryEmit(SystemClock.uptimeMillis())
         burstJob = viewModelScope.launch {
-            val queue = Channel<Pair<ByteArray, Long>>(BURST_QUEUE)
+            val queue = Channel<Pair<Int, BurstFrame>>(if (format.raw) BURST_QUEUE_RAW else BURST_QUEUE)
             var saved = 0
             var lastSaved: Uri? = null
             var saveError: Throwable? = null
             val writer = launch(Dispatchers.IO) {
-                for ((bytes, at) in queue) {
+                for ((index, frame) in queue) {
                     try {
-                        lastSaved = saver.saveJpeg(bytes, at)
-                        saved++
+                        val result = saver.saveBurst(frame, burstStart, index, uncompressed)
+                        result.any?.let {
+                            lastSaved = it
+                            saved++
+                        }
+                        (result.jpegError ?: result.rawError)?.let { saveError = it }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -916,23 +926,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
             }
             var taken = 0
             try {
-                while (burstHeld && taken < MAX_BURST) {
-                    val orientation = _orientation.value
-                    val rotation = Geometry.jpegOrientation(info.sensorOrientation, orientation, info.isFront)
-                    val takenAt = System.currentTimeMillis()
-                    val frames = engine.capture(StillSpec(CaptureFormat.JPEG, rotation, quality, burst = true))
-                    val bytes = try {
-                        frames.jpeg?.let(::jpegBytesOf)
-                    } finally {
-                        frames.close()
-                    }
-                    bytes ?: break
+                engine.burst(spec, keepGoing = { burstHeld && taken < MAX_BURST }) { frame ->
                     taken++
-                    val thumb = runCatching { frameSource?.invoke() }.getOrNull()
-                    _state.value = _state.value.let { st ->
-                        st.copy(burst = taken, thumbnail = thumb?.let { Thumbnail(it, orientation, takenAt) } ?: st.thumbnail)
+                    val n = taken
+                    withContext(Dispatchers.Main) {
+                        val thumb = runCatching { frameSource?.invoke() }.getOrNull()
+                        _state.value = _state.value.let { st ->
+                            st.copy(burst = n, thumbnail = thumb?.let { Thumbnail(it, _orientation.value, frame.takenAt) } ?: st.thumbnail)
+                        }
                     }
-                    queue.send(bytes to takenAt)
+                    queue.send(n to frame)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -958,12 +961,6 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     override fun stopBurst() {
         burstHeld = false
-    }
-
-    private fun jpegBytesOf(image: android.media.Image): ByteArray {
-        val buffer = image.planes[0].buffer
-        buffer.rewind()
-        return ByteArray(buffer.remaining()).also { buffer.get(it) }
     }
 
     private fun capture() {
@@ -1136,6 +1133,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         const val BURST_HOLD_MS = 350L
         /** Longest burst; and JPEGs waiting for the storage before the burst slows to its pace. */
         private const val MAX_BURST = 200
+        /** Frames waiting for the storage: about 30 MB of JPEGs, or 75 MB of RAW (25 MB each). */
         private const val BURST_QUEUE = 6
+        private const val BURST_QUEUE_RAW = 3
     }
 }
