@@ -19,11 +19,6 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Diagnostic only: lets the capability report copy the phone's own camera app for analysis. -->
-    <queries>
-        <package android:name="com.android.camera" />
-    </queries>
-
     <application
         android:allowBackup="true"
         android:largeHeap="true"
