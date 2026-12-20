@@ -128,7 +128,7 @@ class NightMergeTest {
             val v = ByteArray(w * h / 4) { 120.toByte() }
             merge.add(y, u, v)
         }
-        val out = merge.nv21()
+        val out = merge.nv21(toned = false)
         var err = 0.0
         var n = 0
         for (yy in 20 until h - 20) for (x in 20 until w - 20) {

@@ -664,8 +664,12 @@ class YuvNightMerge(val width: Int, val height: Int) {
         frames++
     }
 
-    /** The merged picture as NV21 (Y, then V and U interleaved), for the JPEG encoder. */
-    fun nv21(): ByteArray {
+    /**
+     * The merged picture as NV21 (Y, then V and U interleaved), for the JPEG encoder: brightened
+     * and tone-mapped as a night picture ([NightTone]), or as merged when [toned] is false.
+     */
+    fun nv21(toned: Boolean = true): ByteArray {
+        if (toned) return NightTone.nv21(width, height, y, u, v, SCALE, frames)
         val out = ByteArray(width * height + 2 * cw * ch)
         for (k in 0 until width * height) out[k] = (((y[k].toInt() and 0xFFFF) + SCALE / 2) / SCALE).coerceIn(0, 255).toByte()
         var o = width * height
