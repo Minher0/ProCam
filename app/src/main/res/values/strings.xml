@@ -202,10 +202,11 @@
     <string name="cd_update_available">Update available</string>
     <string name="settings_video">Video</string>
     <string name="settings_gyroflow">Video for Gyroflow</string>
-    <string name="settings_gyroflow_detail">Turns optical and electronic stabilization off while recording and adds the gyroscope and accelerometer readings to the MP4, which Gyroflow reads directly to stabilize the video. Slow motion and 60 fps from the high-speed mode are then not offered.</string>
+    <string name="settings_gyroflow_detail">Turns electronic stabilization off while recording (and optical stabilization, unless you keep it on in the stabilization menu) and adds the gyroscope and accelerometer readings to the MP4, which Gyroflow reads directly to stabilize the video. Slow motion and 60 fps from the high-speed mode are then not offered.</string>
     <string name="stab_locked_gyroflow">Off for Gyroflow (Settings › Video).</string>
     <string name="msg_gyroflow_missing">Video saved, but without the motion data for Gyroflow.</string>
     <string name="stab_ois_gyroflow">Its movements are recorded so that Gyroflow can undo them.</string>
+    <string name="stab_ois_gyroflow_estimated">Off by default for Gyroflow. On: less motion blur; this phone does not report the lens’s movements, so ProCam estimates them from the gyroscope for Gyroflow to undo them. The result can keep a slight residual shake.</string>
     <string name="cd_night">Night mode</string>
     <string name="night_on">On</string>
     <string name="night_off">Off</string>

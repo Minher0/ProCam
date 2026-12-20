@@ -546,6 +546,7 @@ class CameraEngine(context: Context) {
             zoom = if (Build.VERSION.SDK_INT >= 30) result.get(CaptureResult.CONTROL_ZOOM_RATIO) ?: 1f else 1f,
             focalMm = result.get(CaptureResult.LENS_FOCAL_LENGTH),
             iso = result.get(CaptureResult.SENSOR_SENSITIVITY),
+            ois = result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON },
         )
         // Each result carries the OIS samples since the previous one; keep each sample once.
         val ois = oisLog ?: return

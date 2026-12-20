@@ -270,7 +270,16 @@ object GyroflowMp4 {
 }
 
 /** One frame's capture result, its timestamp on the IMU clock (elapsedRealtimeNanos). */
-data class FrameRecord(val timestampNs: Long, val exposureNs: Long, val skewNs: Long, val zoom: Float, val focalMm: Float?, val iso: Int?)
+data class FrameRecord(
+    val timestampNs: Long,
+    val exposureNs: Long,
+    val skewNs: Long,
+    val zoom: Float,
+    val focalMm: Float?,
+    val iso: Int?,
+    /** The camera reported optical stabilisation on for this frame; null when it does not say. */
+    val ois: Boolean? = null,
+)
 
 /** Timestamped 3-axis samples (Android sensor units: rad/s, m/s²). */
 class MotionSeries {
@@ -343,6 +352,7 @@ object GyroflowCapture {
     ): List<ByteArray>? {
         if (frames.isEmpty() || gyro.size < 2) return null
         val sorted = frames.sortedBy { it.timestampNs }
+        val lensShifts = ois ?: estimatedOis(sorted, gyro, camera)
         val ts = LongArray(sorted.size) { sorted[it].timestampNs }
         val base = matchFirst(ts, timing) ?: return null
         val n = timing.frames
@@ -358,7 +368,7 @@ object GyroflowCapture {
         val accelNow = FloatArray(3)
         val out = ArrayList<ByteArray>(n)
         var g = java.util.Arrays.binarySearch(gyro.t, 0, gyro.size, starts[0] - MOTION_MARGIN_NS).let { if (it < 0) -it - 1 else it }
-        var o = ois?.let { series -> java.util.Arrays.binarySearch(series.t, 0, series.size, starts[0] - MOTION_MARGIN_NS).let { if (it < 0) -it - 1 else it } } ?: 0
+        var o = lensShifts?.let { series -> java.util.Arrays.binarySearch(series.t, 0, series.size, starts[0] - MOTION_MARGIN_NS).let { if (it < 0) -it - 1 else it } } ?: 0
         // Android reports OIS shifts in active-array pixels; Gyroflow wants nanometres on the sensor.
         val activePitchNm = camera.physicalWidthMm / camera.pixelArrayWidth * 1e6f
         var readoutUs = 0.0
@@ -394,10 +404,10 @@ object GyroflowCapture {
                 g++
             }
             val shifts = ArrayList<GyroflowOis>()
-            if (ois != null) {
-                while (o < ois.size && ois.t[o] < until) {
+            if (lensShifts != null) {
+                while (o < lensShifts.size && lensShifts.t[o] < until) {
                     // A shift of the optical centre moves the image content the same way.
-                    shifts += GyroflowOis(ois.t[o] / 1000.0, ois.v[3 * o] * activePitchNm, ois.v[3 * o + 1] * activePitchNm)
+                    shifts += GyroflowOis(lensShifts.t[o] / 1000.0, lensShifts.v[3 * o] * activePitchNm, lensShifts.v[3 * o + 1] * activePitchNm)
                     o++
                 }
             }
@@ -428,6 +438,19 @@ object GyroflowCapture {
             out += GyroflowProto.message(frame, header)
         }
         return out
+    }
+
+    /**
+     * When the OIS stayed on (as most frames report it) but the camera gave no lens positions,
+     * the shifts it made, estimated from the gyroscope ([OisEstimate]); null otherwise. Back
+     * cameras only: front ones rarely have OIS.
+     */
+    internal fun estimatedOis(frames: List<FrameRecord>, gyro: MotionSeries, camera: GyroflowCamera): MotionSeries? {
+        if (camera.front) return null
+        val on = frames.count { it.ois == true }
+        if (on * 2 <= frames.size) return null
+        val focal = frames.firstNotNullOfOrNull { it.focalMm } ?: return null
+        return OisEstimate.shifts(gyro, focal, camera.physicalWidthMm / camera.pixelArrayWidth, camera.sensorOrientation, front = false)
     }
 
     /**

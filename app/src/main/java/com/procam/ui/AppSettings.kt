@@ -38,17 +38,23 @@ data class AppSettings(
      * gyroscope and accelerometer samples embedded in the MP4 for Gyroflow to stabilise it.
      */
     val gyroflow: Boolean = false,
+    /**
+     * Filming for Gyroflow on a camera that does not report its lens's movements: keep the
+     * optical stabilisation on anyway; its shifts are then estimated from the gyroscope.
+     */
+    val gyroflowOis: Boolean = false,
     /** Night mode in Photo: a burst of longer exposures, aligned and merged (RAW and JPEG). */
     val night: Boolean = false,
     /** Burst while the shutter (on screen, or volume down) is held, in Photo and Pro. */
     val burst: Boolean = true,
 ) {
     /**
-     * Optical stabilisation as the camera gets it. Filming for Gyroflow it stays on only when the
-     * camera reports the lens's movements ([oisData]), which then go into the file with the gyro.
+     * Optical stabilisation as the camera gets it. Filming for Gyroflow: when the camera reports
+     * the lens's movements ([oisData]) the usual switch, and they go into the file with the gyro;
+     * otherwise its own switch, off unless chosen, and the movements are estimated.
      */
     fun oisFor(mode: CaptureMode, oisData: Boolean): Boolean = when {
-        mode.video && gyroflow -> ois && oisData
+        mode.video && gyroflow -> if (oisData) ois else gyroflowOis
         mode == CaptureMode.PHOTO -> true
         else -> ois
     }
@@ -84,6 +90,7 @@ class SettingsStore(context: Context) {
         ois = prefs.getBoolean("ois", true),
         eis = prefs.getBoolean("eis", true),
         gyroflow = prefs.getBoolean("gyroflow", false),
+        gyroflowOis = prefs.getBoolean("gyroflowOis", false),
         night = prefs.getBoolean("night", false),
         burst = prefs.getBoolean("burst", true),
     )
@@ -110,6 +117,7 @@ class SettingsStore(context: Context) {
             putBoolean("ois", s.ois)
             putBoolean("eis", s.eis)
             putBoolean("gyroflow", s.gyroflow)
+            putBoolean("gyroflowOis", s.gyroflowOis)
             putBoolean("night", s.night)
             putBoolean("burst", s.burst)
         }

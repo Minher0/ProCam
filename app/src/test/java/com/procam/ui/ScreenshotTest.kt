@@ -644,6 +644,18 @@ class ScreenshotTest {
         captureScreenRoboImage("screenshots/18_stabilization_fr.png")
     }
 
+    /** Filming for Gyroflow on a phone without OIS reports: OIS chosen on, its movements estimated. */
+    @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
+    @Test fun gyroflowOisFrench() {
+        val s = videoState(CaptureMode.VIDEO)
+        render(
+            s.copy(settings = s.settings.copy(gyroflow = true, gyroflowOis = true)),
+            readout = readout.copy(oisApplied = true, eisApplied = false),
+            stabilizationOpen = true,
+        )
+        captureScreenRoboImage("screenshots/32_gyroflow_ois_fr.png")
+    }
+
     @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi")
     @Test fun slowMotionMenuFrench() {
         render(videoState(CaptureMode.VIDEO, VideoSpec(VideoResolution.FHD, 30, VideoCodec.HEVC, slowMotion = 120, highSpeedFps = 120)), menuOpen = true)

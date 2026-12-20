@@ -349,7 +349,15 @@ fun CameraScreenContent(
                 onNight = actions::toggleNight,
                 onStabilization = { st ->
                     // Filming for Gyroflow the EIS switch shows "off" without being the user's choice: keep theirs.
-                    actions.updateSettings { it.copy(ois = st.ois ?: it.ois, eis = if (st.gyroflow) it.eis else st.eis ?: it.eis) }
+                    // Filming for Gyroflow without the lens's reports, the OIS switch is its own.
+                    val ownOis = st.gyroflow && !st.oisRecorded
+                    actions.updateSettings {
+                        it.copy(
+                            ois = if (ownOis) it.ois else st.ois ?: it.ois,
+                            gyroflowOis = if (ownOis) st.ois ?: it.gyroflowOis else it.gyroflowOis,
+                            eis = if (st.gyroflow) it.eis else st.eis ?: it.eis,
+                        )
+                    }
                 },
                 locked = state.recording != null,
                 initialStabilizationOpen = initialStabilizationOpen,

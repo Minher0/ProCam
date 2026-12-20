@@ -176,18 +176,7 @@ object GyroflowProto {
      * derives them. "XYZ" for the usual back camera at 90°.
      */
     fun imuOrientation(sensorOrientation: Int, front: Boolean): String {
-        fun back(angle: Int): Array<IntArray> {
-            val rad = Math.toRadians(angle.toDouble())
-            val s = Math.round(Math.sin(rad)).toInt()
-            val c = Math.round(Math.cos(rad)).toInt()
-            return arrayOf(intArrayOf(c, -s, 0), intArrayOf(-s, -c, 0), intArrayOf(0, 0, -1))
-        }
-        val m = if (front) {
-            val b = back(360 - sensorOrientation)
-            arrayOf(neg(b[0]), b[1], neg(b[2]))
-        } else {
-            back(sensorOrientation)
-        }
+        val m = cameraAxes(sensorOrientation, front)
         // Gyroflow's frame: up (camera y negated), left (camera x negated), towards the viewer (z negated).
         val rows = arrayOf(neg(m[1]), neg(m[0]), neg(m[2]))
         return buildString {
@@ -196,6 +185,25 @@ object GyroflowProto {
                 val c = "XYZ"[axis]
                 append(if (row[axis] < 0) c.lowercaseChar() else c)
             }
+        }
+    }
+
+    /**
+     * The camera's axes (x right along the pixel rows, y down the columns, z out of the lens) in
+     * Android's device axes, one row each, for a sensor mounted at [sensorOrientation].
+     */
+    fun cameraAxes(sensorOrientation: Int, front: Boolean): Array<IntArray> {
+        fun back(angle: Int): Array<IntArray> {
+            val rad = Math.toRadians(angle.toDouble())
+            val s = Math.round(Math.sin(rad)).toInt()
+            val c = Math.round(Math.cos(rad)).toInt()
+            return arrayOf(intArrayOf(c, -s, 0), intArrayOf(-s, -c, 0), intArrayOf(0, 0, -1))
+        }
+        return if (front) {
+            val b = back(360 - sensorOrientation)
+            arrayOf(neg(b[0]), b[1], neg(b[2]))
+        } else {
+            back(sensorOrientation)
         }
     }
 
