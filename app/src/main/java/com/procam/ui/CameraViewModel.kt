@@ -10,7 +10,9 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.procam.R
+import com.procam.camera.AimTracker
 import com.procam.camera.CameraEngine
+import com.procam.camera.Framing
 import com.procam.camera.CameraInfo
 import com.procam.camera.CaptureFormat
 import com.procam.camera.CaptureMode
@@ -110,6 +112,39 @@ data class NightProgress(val taken: Int, val total: Int, val merged: Int = 0, va
     val merging: Boolean get() = taken >= total
 }
 
+/** Steps of the framing assistant. */
+enum class FramingPhase {
+    /** Hold still: a few frames are read to find the subject. */
+    ANALYSING,
+    /** Move the phone until the ring meets the target point. */
+    AIMING,
+    /** On target: the zoom moves to the proposed framing. */
+    ZOOMING,
+    /** Done: the framing and why it works. */
+    FRAMED,
+}
+
+/**
+ * The framing assistant at work. [plan] is the proposed framing (null while analysing, or when
+ * nothing stands out); [magnification] the one to reach; [reason] says why the framing works, or
+ * why there is nothing to change.
+ */
+data class FramingUi(
+    val phase: FramingPhase,
+    val plan: Framing.Plan? = null,
+    val magnification: Float = 1f,
+    @param:StringRes val reason: Int? = null,
+    /** Shown while aiming: the subject was picked by a touch, not found by ProCam. */
+    val touched: Boolean = false,
+    val id: Long = SystemClock.uptimeMillis(),
+)
+
+/**
+ * Where the proposed framing's centre is on the viewfinder right now (fractions, may be outside
+ * 0..1), updated with every gyroscope reading while aiming; [aligned] once the ring is on it.
+ */
+data class AimPoint(val x: Float, val y: Float, val aligned: Boolean)
+
 data class CameraUiState(
     val permissionGranted: Boolean = false,
     val front: Boolean = false,
@@ -149,7 +184,16 @@ data class CameraUiState(
     val night: NightProgress? = null,
     /** A burst under way: photos taken so far. */
     val burst: Int? = null,
+    /** The framing assistant, while it is open. */
+    val framing: FramingUi? = null,
+    /** The phone has a gyroscope, which the framing assistant aims with. */
+    val hasGyro: Boolean = false,
 ) {
+    /** The framing assistant applies: stills, a gyroscope, nothing under way. */
+    val framingAvailable: Boolean
+        get() = hasGyro && !mode.video && recording == null && burst == null && night == null && !front
+
+
     /**
      * Holding the shutter shoots a burst: in Photo and Pro (JPEG, RAW or both), without night mode
      * or the timer, when the setting is on.
@@ -223,6 +267,11 @@ interface CameraActions {
     fun setMagnification(magnification: Float)
     /** Plain-text report of the camera's declared capabilities and what it really applies. */
     fun cameraReport(): String
+    /** Framing assistant: find the subject, guide the aim, zoom to a better framing. */
+    fun startFraming()
+    /** Analyse again from where the phone points now. */
+    fun reframe()
+    fun closeFraming()
 }
 
 class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
@@ -263,6 +312,16 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     /** Supplied by the viewfinder: a small copy of the current preview frame. */
     var frameSource: (() -> Bitmap?)? = null
 
+    private val aimTracker = AimTracker(app)
+    private var framingJob: Job? = null
+    private val _framingAim = MutableStateFlow<AimPoint?>(null)
+    /** The framing assistant's target point while aiming, at the gyroscope's rate (not in [state]). */
+    val framingAim: StateFlow<AimPoint?> = _framingAim.asStateFlow()
+    /** The proposed framing's centre as found, in radians from the lens axis (right, down). */
+    private var aimAngles = 0f to 0f
+    /** When the ring came onto the target point; 0 when it is not on it. */
+    private var alignedSince = 0L
+
     private var surface: SurfaceTexture? = null
     private var resumed = false
     /** True while another full-screen surface (the gallery) covers the viewfinder. */
@@ -276,6 +335,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     private var softExposure: Double? = null
 
     init {
+        _state.value = _state.value.copy(hasGyro = aimTracker.available)
         viewModelScope.launch {
             engine.firstFrame.collect { _state.value = _state.value.copy(switching = false) }
         }
@@ -372,6 +432,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     fun onPause() {
         resumed = false
+        closeFraming()
         countdownJob?.cancel()
         requestOpen()
     }
@@ -380,7 +441,10 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     fun setSuspended(value: Boolean) {
         if (suspended == value) return
         suspended = value
-        if (value) countdownJob?.cancel()
+        if (value) {
+            countdownJob?.cancel()
+            closeFraming()
+        }
         requestOpen()
     }
 
@@ -479,6 +543,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     }
 
     override fun onCleared() {
+        aimTracker.stop()
         engine.release()
     }
 
@@ -591,6 +656,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
     override fun setMode(mode: CaptureMode) {
         val s = _state.value
         if (mode == s.mode || s.recording != null) return
+        if (mode.video) closeFraming()
         updateSettings { it.copy(mode = mode) }
         mutate {
             // Video lights with the torch or not at all; a flash setting would mean nothing there.
@@ -755,6 +821,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         if (s.recording != null) return
         val front = !s.front
         val id = (if (front) engine.catalog.frontId else engine.catalog.backId) ?: return
+        closeFraming()
         mutate(push = false) { withLenses(it.copy(front = front), engine.catalog.lensOptions(front)) }
         switchCamera(id, 1f)
     }
@@ -1102,6 +1169,160 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
 
     // endregion
 
+    // region framing assistant
+
+    override fun startFraming() {
+        if (_state.value.framingAvailable) analyseFraming(null)
+    }
+
+    override fun reframe() {
+        if (_state.value.framing != null) analyseFraming(null)
+    }
+
+    override fun closeFraming() {
+        framingJob?.cancel()
+        framingJob = null
+        aimTracker.stop()
+        _framingAim.value = null
+        if (_state.value.framing != null) _state.value = _state.value.copy(framing = null)
+    }
+
+    /** A touch on the viewfinder while framing: that is the subject to frame. */
+    fun onFramingTouch(point: NormalizedPoint) {
+        val f = _state.value.framing ?: return
+        if (f.phase != FramingPhase.ANALYSING) analyseFraming(point)
+    }
+
+    /**
+     * Reads a few frames while the phone is still, finds the subject (or takes the one at
+     * [touch]), then asks to aim at the proposed framing, or says there is nothing to change.
+     */
+    private fun analyseFraming(touch: NormalizedPoint?) {
+        framingJob?.cancel()
+        _framingAim.value = null
+        alignedSince = 0L
+        _state.value = _state.value.copy(framing = FramingUi(FramingPhase.ANALYSING, touched = touch != null))
+        // The gyroscope tells when the phone is still enough to read, then follows the aim.
+        aimTracker.start(::onAimMoved)
+        framingJob = viewModelScope.launch {
+            val started = SystemClock.uptimeMillis()
+            val frames = ArrayList<Array<FloatArray>>()
+            while (frames.size < FRAMING_FRAMES) {
+                delay(FRAMING_FRAME_GAP_MS)
+                if (_state.value.switching) continue
+                // A frame taken while the phone swings is blurred and elsewhere: start again once still.
+                if (aimTracker.speed > FRAMING_STEADY) {
+                    frames.clear()
+                    continue
+                }
+                val bmp = runCatching { frameSource?.invoke() }.getOrNull() ?: continue
+                frames += withContext(Dispatchers.Default) {
+                    val px = IntArray(bmp.width * bmp.height)
+                    bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                    Framing.grid(px, bmp.width, bmp.height)
+                }
+            }
+            // The plan describes the view as of now: the turn is counted from here.
+            aimTracker.reset()
+            val s = _state.value
+            val magnification = s.magnification
+            val maxZoom = minOf(MAX_FRAMING_ZOOM, (s.zoomRange?.endInclusive ?: magnification) / magnification)
+            val plan = withContext(Dispatchers.Default) {
+                val saliency = Framing.saliency(frames)
+                val subject = if (touch != null) Framing.subjectAt(saliency, touch.x, touch.y) else Framing.subject(saliency)
+                subject?.let { Framing.plan(it, maxZoom) }
+            }
+            // The scan reads as a scan: never a flash.
+            delay((FRAMING_MIN_MS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0))
+            val current = _state.value.framing ?: return@launch
+            when {
+                plan == null || (plan.alreadyGood && touch == null) -> {
+                    aimTracker.stop()
+                    _state.value = _state.value.copy(
+                        framing = current.copy(
+                            phase = FramingPhase.FRAMED,
+                            plan = null,
+                            reason = if (plan == null) R.string.framing_none else R.string.framing_good,
+                        ),
+                    )
+                }
+                else -> {
+                    val aspect = previewAspect(s)
+                    aimAngles = Framing.angles(plan.aimX, plan.aimY, focalWidths(s), aspect)
+                    _state.value = _state.value.copy(
+                        framing = current.copy(
+                            phase = FramingPhase.AIMING,
+                            plan = plan,
+                            magnification = magnification * plan.zoom,
+                            reason = framingReason(plan),
+                        ),
+                    )
+                    onAimMoved()
+                }
+            }
+        }
+    }
+
+    /** Each gyroscope reading while aiming: where the target is now, and whether the ring is on it. */
+    private fun onAimMoved() {
+        val f = _state.value.framing ?: return
+        if (f.phase != FramingPhase.AIMING) return
+        val s = _state.value
+        val aspect = previewAspect(s)
+        val (x, y) = Framing.project(aimAngles.first, aimAngles.second, aimTracker.yaw, aimTracker.pitch, focalWidths(s), aspect)
+        // Distance in frame widths, the same on both axes.
+        val dx = x - 0.5f
+        val dy = (y - 0.5f) / aspect
+        val aligned = dx * dx + dy * dy < FRAMING_ALIGN * FRAMING_ALIGN
+        _framingAim.value = AimPoint(x, y, aligned)
+        val now = SystemClock.uptimeMillis()
+        when {
+            !aligned -> alignedSince = 0L
+            alignedSince == 0L -> alignedSince = now
+            now - alignedSince >= FRAMING_ALIGN_HOLD_MS -> zoomToFraming()
+        }
+    }
+
+    /** On target: the zoom glides (evenly, in ratio) to the proposed framing. */
+    private fun zoomToFraming() {
+        val f = _state.value.framing ?: return
+        aimTracker.stop()
+        _framingAim.value = null
+        _state.value = _state.value.copy(framing = f.copy(phase = FramingPhase.ZOOMING))
+        framingJob?.cancel()
+        framingJob = viewModelScope.launch {
+            val from = _state.value.magnification
+            val to = f.magnification
+            if (abs(to / from - 1f) > 0.01f) {
+                val steps = (FRAMING_ZOOM_MS / FRAME_MS).toInt()
+                for (i in 1..steps) {
+                    val t = i.toFloat() / steps
+                    val eased = if (t < 0.5f) 2 * t * t else 1 - (-2 * t + 2).pow(2) / 2
+                    setMagnification(from * (to / from).pow(eased))
+                    delay(FRAME_MS)
+                }
+            }
+            _state.value.framing?.let { _state.value = _state.value.copy(framing = it.copy(phase = FramingPhase.FRAMED)) }
+        }
+    }
+
+    private fun framingReason(plan: Framing.Plan): Int = when {
+        plan.rule == Framing.Rule.CENTRE && plan.zooms -> R.string.framing_reason_centre_zoom
+        plan.rule == Framing.Rule.CENTRE -> R.string.framing_reason_centre
+        plan.zooms -> R.string.framing_reason_thirds_zoom
+        else -> R.string.framing_reason_thirds
+    }
+
+    /** The viewfinder's width / height (3:4 for stills). */
+    private fun previewAspect(s: CameraUiState): Float =
+        s.previewSize?.let { it.height.toFloat() / it.width } ?: 0.75f
+
+    /** The current focal length in viewfinder widths. */
+    private fun focalWidths(s: CameraUiState): Float =
+        Framing.focalWidths((s.focal35AtOne ?: DEFAULT_FOCAL_35) * s.magnification, previewAspect(s))
+
+    // endregion
+
     private fun showMessage(@StringRes text: Int, detail: String? = null) {
         _state.value = _state.value.copy(message = UiMessage(text, detail))
     }
@@ -1136,5 +1357,20 @@ class CameraViewModel(app: Application) : AndroidViewModel(app), CameraActions {
         /** Frames waiting for the storage: about 30 MB of JPEGs, or 75 MB of RAW (25 MB each). */
         private const val BURST_QUEUE = 6
         private const val BURST_QUEUE_RAW = 3
+        /** Framing assistant: frames averaged, their spacing, and the scan's shortest length. */
+        private const val FRAMING_FRAMES = 3
+        private const val FRAMING_FRAME_GAP_MS = 150L
+        private const val FRAMING_MIN_MS = 1_100L
+        /** Turning faster than this (rad/s), the phone is not still enough to read the scene. */
+        private const val FRAMING_STEADY = 0.35f
+        /** The ring is on the target within this distance (frame widths), held this long. */
+        private const val FRAMING_ALIGN = 0.045f
+        private const val FRAMING_ALIGN_HOLD_MS = 250L
+        /** At most this much closer: further, the digital zoom costs too much detail. */
+        private const val MAX_FRAMING_ZOOM = 4f
+        private const val FRAMING_ZOOM_MS = 700L
+        private const val FRAME_MS = 16L
+        /** 35 mm-equivalent focal length when the camera does not say: a typical main camera. */
+        private const val DEFAULT_FOCAL_35 = 24f
     }
 }

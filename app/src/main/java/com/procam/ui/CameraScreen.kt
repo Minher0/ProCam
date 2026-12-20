@@ -59,6 +59,8 @@ import com.procam.camera.FrameStats
 import com.procam.camera.LiveReadout
 import com.procam.camera.Geometry
 import com.procam.ui.components.FlipButton
+import com.procam.ui.components.FramingButton
+import com.procam.ui.components.FramingOverlay
 import com.procam.ui.components.LensPills
 import com.procam.ui.components.ModeSwitch
 import com.procam.ui.components.ProBar
@@ -120,6 +122,7 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: Update
     val readout by vm.readout.collectAsStateWithLifecycle()
     val stats by vm.stats.collectAsStateWithLifecycle()
     val orientation by vm.orientation.collectAsStateWithLifecycle()
+    val framingAim by vm.framingAim.collectAsStateWithLifecycle()
     val motion = LocalMotion.current
     val context = LocalContext.current
 
@@ -165,6 +168,7 @@ fun CameraScreen(vm: CameraViewModel, gallery: GalleryViewModel, updates: Update
                     route = GalleryRoute(viewerKey = first.key, originX = origin.pivotFractionX, originY = origin.pivotFractionY)
                 },
                 viewfinder = { modifier, inset -> Viewfinder(vm, state, readout, stats, modifier, inset) },
+                framingAim = framingAim,
                 update = update,
                 onUpdate = { action ->
                     if (action == UpdateAction.Allow) {
@@ -211,6 +215,8 @@ fun CameraScreenContent(
     initialZoomWheel: Boolean = false,
     update: UpdateUi? = null,
     onUpdate: (UpdateAction) -> Unit = {},
+    /** The framing assistant's target point while aiming. */
+    framingAim: AimPoint? = null,
 ) {
     val motion = LocalMotion.current
     val haptics = rememberHaptics(state.settings.haptics)
@@ -287,6 +293,14 @@ fun CameraScreenContent(
                     Modifier.align(Alignment.TopCenter).padding(top = top).aspectRatio(ratio),
                 ) {
                     viewfinder(Modifier.fillMaxSize(), (TopBarHeight - top).coerceAtLeast(0.dp))
+                    FramingOverlay(
+                        framing = state.framing,
+                        aim = framingAim,
+                        magnification = state.magnification,
+                        topInset = (TopBarHeight - top).coerceAtLeast(0.dp),
+                        onClose = actions::closeFraming,
+                        onReframe = actions::reframe,
+                    )
                     // Night burst: hold still while the frames come in, then the merge.
                     var lastNight by remember { mutableStateOf(NightProgress(0, 1)) }
                     state.night?.let { lastNight = it }
@@ -361,7 +375,7 @@ fun CameraScreenContent(
                             lastActive?.let { ProDialPanel(it, Modifier.padding(bottom = 8.dp)) }
                         }
                         AnimatedVisibility(!(pro && active != null), enter = motion.expandIn(), exit = motion.collapseOut()) {
-                            Box(contentAlignment = Alignment.BottomCenter) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                                 if (zoomRange != null) {
                                     ZoomWheel(wheel, state.magnification, zoomRange, wheelMajors, state.focal35AtOne)
                                 }
@@ -378,6 +392,18 @@ fun CameraScreenContent(
                                     },
                                     wheel = wheel.takeIf { zoomRange != null },
                                 )
+                                // The framing assistant, at the end of the lens buttons' row.
+                                if (state.framingAvailable || state.framing != null) {
+                                    FramingButton(
+                                        active = state.framing != null,
+                                        onClick = { if (state.framing != null) actions.closeFraming() else actions.startFraming() },
+                                        rotation = { iconRotation.value },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 16.dp, bottom = 12.dp)
+                                            .graphicsLayer { alpha = pillsAlpha },
+                                    )
+                                }
                             }
                         }
                     }

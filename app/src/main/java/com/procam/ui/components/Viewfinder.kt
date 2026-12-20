@@ -295,7 +295,10 @@ fun Viewfinder(
                             when (gesture) {
                                 // A child (the lock badge) may have handled this tap already.
                                 Gesture.NONE -> if (event.changes.none { it.isConsumed }) {
-                                    vm.onTapFocus(normalize(down.position, size.width, size.height))
+                                    val p = normalize(down.position, size.width, size.height)
+                                    vm.onTapFocus(p)
+                                    // Framing: the touched subject is the one to frame.
+                                    if (current.framing != null) vm.onFramingTouch(p)
                                 }
                                 Gesture.SWIPE -> {
                                     val vx = tracker.calculateVelocity().x

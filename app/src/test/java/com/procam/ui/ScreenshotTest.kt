@@ -30,6 +30,8 @@ import com.procam.camera.CameraInfo
 import com.procam.camera.CaptureFormat
 import com.procam.camera.CaptureMode
 import com.procam.camera.FrameAnalyzer
+import com.procam.camera.Framing
+import com.procam.R
 import com.procam.camera.FrameStats
 import com.procam.camera.LensOption
 import com.procam.camera.ZoomCamera
@@ -173,11 +175,14 @@ class ScreenshotTest {
         override fun setMagnification(magnification: Float) = Unit
         override fun toggleNight() = Unit
         override fun cameraReport() = ""
+        override fun startFraming() = Unit
+        override fun reframe() = Unit
+        override fun closeFraming() = Unit
     }
 
     private fun baseState(mode: CaptureMode, format: CaptureFormat) = CameraUiState(
         permissionGranted = true, cameraId = "0", info = info, lenses = lenses, zoom = 1f,
-        settings = AppSettings(mode = mode, format = format), switching = false,
+        settings = AppSettings(mode = mode, format = format), switching = false, hasGyro = true,
     )
 
     /** A dusk landscape painted in place of the camera feed. */
@@ -218,6 +223,7 @@ class ScreenshotTest {
         menuOpen: Boolean = false,
         stabilizationOpen: Boolean = false,
         zoomWheel: Boolean = false,
+        framingAim: AimPoint? = null,
     ) {
         compose.setContent {
             ProCamTheme {
@@ -227,6 +233,7 @@ class ScreenshotTest {
                     initialSettingsOpen = settingsOpen, initialFormatMenuOpen = menuOpen,
                     initialStabilizationOpen = stabilizationOpen,
                     initialZoomWheel = zoomWheel,
+                    framingAim = framingAim,
                 )
             }
         }
@@ -275,6 +282,36 @@ class ScreenshotTest {
     @Test fun burst() {
         render(baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(burst = 12, capturing = true))
         compose.onRoot().captureRoboImage("screenshots/26_burst.png")
+    }
+
+    /** Framing assistant, aiming: the ring in the centre, the point up and to the left of it. */
+    @Test fun framingAim() {
+        val plan = Framing.Plan(
+            subject = Framing.Box(0.18f, 0.42f, 0.42f, 0.6f), target = Framing.Box(0.05f, 0.18f, 0.55f, 0.68f),
+            aimX = 0.3f, aimY = 0.43f, zoom = 2f, rule = Framing.Rule.CENTRE,
+        )
+        render(
+            baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(
+                framing = FramingUi(FramingPhase.AIMING, plan, magnification = 2f, reason = R.string.framing_reason_centre_zoom),
+            ),
+            framingAim = AimPoint(0.3f, 0.43f, aligned = false),
+        )
+        compose.onRoot().captureRoboImage("screenshots/30_framing_aim.png")
+    }
+
+    /** Framing assistant, done: why the framing works, Reframe and close; in French. */
+    @Test @Config(qualifiers = "fr-w411dp-h914dp-xxhdpi") fun framingDoneFrench() {
+        val plan = Framing.Plan(
+            subject = Framing.Box(0.4f, 0.4f, 0.6f, 0.6f), target = Framing.Box(0.25f, 0.25f, 0.75f, 0.75f),
+            aimX = 0.5f, aimY = 0.5f, zoom = 2f, rule = Framing.Rule.THIRDS,
+        )
+        render(
+            baseState(CaptureMode.PHOTO, CaptureFormat.RAW_JPEG).copy(
+                zoom = 2f,
+                framing = FramingUi(FramingPhase.FRAMED, plan, magnification = 2f, reason = R.string.framing_reason_thirds_zoom),
+            ),
+        )
+        compose.onRoot().captureRoboImage("screenshots/31_framing_done_fr.png")
     }
 
     @Test fun proModeIsoDial() {
